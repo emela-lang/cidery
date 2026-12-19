@@ -1,0 +1,86 @@
+# Artifacts, and the place they are kept in.
+#
+# A recipe only passes artifacts from one step to the next. What an artifact is on the host is known
+# to the handlers of the steps, through the effect Workspace. A recipe that looks inside an artifact
+# therefore has Workspace in its `uses`, and one that does not is a sequence of steps that does not
+# depend on what the steps produce.
+
+import Std.FileSystem.{FileSystem, FileAccessDenied, NotADirectory, FileSystemFailure}
+import Std.Bytes
+import Std.Path
+
+## A file or a directory that a step reads or has made. It has neither Eq nor Show, so a recipe
+## cannot tell two artifacts apart.
+pub opaque type Artifact(path: String)
+
+## A step of a recipe could not make its artifact. `step` is the name of the tool, and `message` is
+## for people.
+pub error StepFailed(step: String, message: String) derive Show
+
+## Opens artifacts. For the handlers of steps, and for the program that starts a recipe.
+pub effect Workspace {
+  ## The artifact of the file or the directory at `path`, relative to the working directory of the
+  ## build. Does not look whether it exists.
+  fn artifact(path: String) -> Artifact
+  ## The path of an artifact.
+  fn locate(artifact: Artifact) -> String
+  ## A directory for the output of `step`, which exists when this returns. The same `step` and
+  ## `key` give the same directory, so `key` holds everything that tells two runs of a step apart.
+  ## The files of an earlier run are still in it.
+  suspend fn output(step: String, key: List[String]) -> String fails StepFailed
+}
+
+## Keeps the output of the steps under `root`.
+pub handler LocalWorkspace(root: String): Workspace {
+  init(root: String) { Self(root:) }
+
+  fn artifact(path) { Artifact(path: explicit(path)) }
+
+  fn locate(artifact) { artifact.path }
+
+  suspend fn output(step, key, resume) {
+    fs <- FileSystem
+    dir = explicit(Path.join(self.root, "#{step}-#{digest(key)}"))
+    fs.create_directory(dir) escape {
+      FileAccessDenied(path:) -> fail StepFailed(step:, message: "cannot write to `#{path}`")
+      NotADirectory(path:)    -> fail StepFailed(step:, message: "`#{path}` is not a directory")
+      FileSystemFailure(message:, ..) -> fail StepFailed(step:, message:)
+    }
+    resume(dir)
+  }
+}
+
+## Puts `./` in front of a relative path. Tools read `a/b.mjs` as the name of a package, and a path
+## that starts with `-` as an option.
+fn explicit(path: String) -> String {
+  if ["/", "./", "../"].any(|prefix| String.starts_with(path, prefix)) { path } else { "./#{path}" }
+}
+
+## A name for `key` that is short enough for a directory. Not a cryptographic hash.
+fn digest(key: List[String]) -> String {
+  # The length in front of each part tells ["ab"] and ["a", "b"] apart.
+  text = key.map(|part| "#{String.length(part)}:#{part}") |> List.join("")
+  "#{polynomial(text, 257)}-#{polynomial(text, 263)}"
+}
+
+## The hash and the base are below 2^31 and 2^9, so their product stays inside Int64.
+fn polynomial(text: String, base: Int64) -> Int64 {
+  Bytes.encode_utf8(text)
+    |> Bytes.to_list
+    |> List.fold(from: 7, f: |hash, byte| {
+      (hash * base + Int64.from_int(byte)) % 2147483647
+    })
+}
+
+@test
+fn relative_paths_are_explicit() {
+  assert ["a.mjs", ".cidery/a", "-o", "./a", "../a", "/a"].map(explicit)
+    == ["./a.mjs", "./.cidery/a", "./-o", "./a", "../a", "/a"]
+}
+
+@test
+fn the_digest_tells_keys_apart() {
+  assert digest(["ab"]) == digest(["ab"])
+  assert digest(["ab"]) != digest(["a", "b"])
+  assert digest(["a", "b"]) != digest(["b", "a"])
+}

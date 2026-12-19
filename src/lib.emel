@@ -1,0 +1,15 @@
+# Cidery: build pipelines as Emela programs. A step of a build is an effect, a tool is a handler of
+# it, and a recipe is a fn.
+
+import EmelaCompile.{EmelaCompile}
+import JsBundle.{JsBundle}
+import Workspace.{Artifact, StepFailed}
+
+## Compiles an Emela program to JS and bundles it into one file.
+pub fn emela_to_js(source: Artifact) -> Artifact
+  fails StepFailed
+  uses { EmelaCompile, JsBundle } {
+  emela <- EmelaCompile
+  js <- JsBundle
+  js.bundle(emela.to_js(source))
+}

@@ -1,0 +1,36 @@
+# Runs the tool of a step, for handlers written as "start this program and look at the exit code".
+
+import Std.Bytes.{Bytes}
+import Std.Command.{Command, Request, Output, ProgramNotFound, OutputTooLarge, CommandFailure}
+
+import Workspace.{StepFailed}
+
+## Runs `request` as the step `step`, and fails with what the tool wrote when it does not exit with
+## code 0.
+pub fn run(step: String, request: Request) -> () fails StepFailed uses { Command } {
+  cmd <- Command
+  output = cmd.run(request) escape {
+    ProgramNotFound(program:) -> fail StepFailed(step:, message: "`#{program}` is not found")
+    OutputTooLarge(program:, limit:) -> fail StepFailed(
+      step:,
+      message: "`#{program}` wrote more than #{limit} bytes",
+    )
+    CommandFailure(program:, message:) -> fail StepFailed(
+      step:,
+      message: "cannot run `#{program}`: #{message}",
+    )
+  }
+  if !Command.success(output) {
+    fail StepFailed(step:, message: written(output))
+  }
+}
+
+## Standard error, or standard output for a tool that reports there.
+fn written(output: Output) -> String {
+  errors = text(output.stderr)
+  if errors == "" { text(output.stdout) } else { errors }
+}
+
+fn text(bytes: Bytes) -> String {
+  bytes |> Bytes.decode_utf8 |> Option.or("(not UTF-8)") |> String.trim
+}
