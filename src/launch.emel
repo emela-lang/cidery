@@ -1,0 +1,55 @@
+# The step that runs a program. A program that ends with an exit code other than 0 is not a failure
+# of the step: the code is in the Output.
+
+import Std.Command.{Command, Output}
+
+import Tool
+import Workspace.{Artifact, StepFailed, Workspace}
+
+## Runs an ES module with `args` on the JS host, and waits until it ends.
+pub fn node(entry: Artifact, args: List[String]) -> Output fails StepFailed uses { Launch } {
+  launch <- Launch
+  launch.js(entry, args)
+}
+
+## Runs an executable of this machine.
+pub fn exec(file: Artifact, args: List[String]) -> Output fails StepFailed uses { Launch } {
+  launch <- Launch
+  launch.executable(file, args)
+}
+
+## Runs a component of WASI 0.3.
+pub fn wasmtime(file: Artifact, args: List[String]) -> Output fails StepFailed uses { Launch } {
+  launch <- Launch
+  launch.component(file, args)
+}
+
+## The standard input of the programs is empty.
+pub effect Launch {
+  suspend fn js(entry: Artifact, args: List[String]) -> Output fails StepFailed
+  suspend fn executable(file: Artifact, args: List[String]) -> Output fails StepFailed
+  suspend fn component(file: Artifact, args: List[String]) -> Output fails StepFailed
+}
+
+## Runs programs on this machine. `js` is the command of the JS host (`node`, `bun`), and
+## `wasmtime` the one of Wasmtime 49 or later.
+pub handler Hosts(js: String, wasmtime: String): Launch {
+  init(js: String, wasmtime: String) { Self(js:, wasmtime:) }
+
+  suspend fn js(entry, args, resume) {
+    ws <- Workspace
+    resume(Tool.output("run", Command.new(self.js, [ws.locate(entry), ..args])))
+  }
+
+  suspend fn executable(file, args, resume) {
+    ws <- Workspace
+    resume(Tool.output("run", Command.new(ws.locate(file), args)))
+  }
+
+  suspend fn component(file, args, resume) {
+    ws <- Workspace
+    # The program sees the working directory, as on the other hosts.
+    flags = ["run", "-S", "p3=y", "--dir", ".", ws.locate(file), ..args]
+    resume(Tool.output("run", Command.new(self.wasmtime, flags)))
+  }
+}

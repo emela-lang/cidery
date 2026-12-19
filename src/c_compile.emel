@@ -1,0 +1,34 @@
+# The step that makes an executable out of the C sources of the Emela compiler.
+
+import Std.Command.{Command}
+import Std.Path
+
+import Compiler.{CUnit}
+import Tool
+import Workspace.{Artifact, StepFailed, Workspace}
+
+## Compiles and links what `emela_c` wrote. The artifact is the executable.
+pub fn cc(unit: CUnit) -> Artifact fails StepFailed uses { CCompile } {
+  compiler <- CCompile
+  compiler.executable(unit)
+}
+
+pub effect CCompile {
+  ## Compiles and links `unit`. The artifact is the executable.
+  suspend fn executable(unit: CUnit) -> Artifact fails StepFailed
+}
+
+## Runs a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script).
+## `program` is its name on PATH or its path, and `args` come after the sources and the libraries,
+## where they take precedence.
+pub handler Cc(program: String, args: List[String]): CCompile {
+  init(program: String, args: List[String]) { Self(program:, args:) }
+
+  suspend fn executable(unit, resume) {
+    ws <- Workspace
+    dir = ws.locate(unit.dir)
+    args = List.flatten([unit.flags, ["-o", unit.executable], unit.sources, unit.libs, self.args])
+    Tool.run("cc", Command.in_dir(Command.new(self.program, args), dir))
+    resume(ws.artifact(Path.join(dir, unit.executable)))
+  }
+}

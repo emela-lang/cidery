@@ -1,0 +1,23 @@
+# The usual tools, all from PATH. To replace one, write another handler after the layer:
+#
+#     with Tools, Esbuild(program: "esbuild", minify: True, args: []) { ... }
+
+import Std.Process.{Process}
+
+import CCompile.{Cc}
+import Compiler.{EmelaCompiler}
+import JsBundle.{Rolldown}
+import Launch.{Hosts}
+import Report.{ReportToStderr}
+import Workspace.{LocalWorkspace}
+
+## A handler for every step, and those of the host that they need.
+pub layer Tools {
+  Process
+  LocalWorkspace(root: ".cidery")
+  ReportToStderr
+  EmelaCompiler(program: "emela", args: [])
+  Cc(program: "cc", args: [])
+  Rolldown(program: "rolldown", minify: True, args: [])
+  Hosts(js: "node", wasmtime: "wasmtime")
+}

@@ -1,0 +1,14 @@
+# The program that the example builds.
+
+import Std.Console.{Console}
+import Std.Platform.{Platform}
+
+fn main() {
+  with Platform {
+    console <- Console
+    console.print_line("Hello from a bundled Emela program")
+  }
+}
+
+@test
+fn one_is_one() { assert 1 == 1 }

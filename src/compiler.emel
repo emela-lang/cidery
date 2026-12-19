@@ -1,0 +1,284 @@
+# The step that compiles Emela, to JS, C or WASM.
+#
+# The compiler answers with JSON (`emela compiler`), and starts no other program: the C compiler is
+# the step CCompile, and running a program is the step Launch.
+
+import Std.Bytes
+import Std.Command.{Command, CommandFailure, OutputTooLarge, ProgramNotFound}
+import Std.Dynamic.{Decode, DecodeError}
+import Std.Json.{SyntaxError}
+import Std.Path
+
+import Report.{Report}
+import Workspace.{Artifact, StepFailed, Workspace}
+
+# ---- Steps ----
+
+## Looks for errors in `source`, an entry file or a project, and in its tests.
+pub fn emela_check(source: Artifact) -> () fails CompileFailed | StepFailed uses { Compiler } {
+  emela <- Compiler
+  _ = emela.check(source)
+}
+
+## Compiles `source` to ES modules. The artifact is the entry module.
+pub fn emela_js(source: Artifact) -> Artifact fails CompileFailed | StepFailed uses { Compiler } {
+  emela <- Compiler
+  emela.js(source)
+}
+
+## Compiles `source` to C, for the step `cc`.
+pub fn emela_c(source: Artifact) -> CUnit fails CompileFailed | StepFailed uses { Compiler } {
+  emela <- Compiler
+  emela.c(source)
+}
+
+## Compiles `source` to a component of WASI 0.3.
+pub fn emela_wasm(source: Artifact) -> Artifact fails CompileFailed | StepFailed uses { Compiler } {
+  emela <- Compiler
+  emela.wasm(source)
+}
+
+## `emela_js` for the tests of `source`.
+pub fn emela_js_tests(source: Artifact) -> Tests[Artifact]
+  fails CompileFailed | StepFailed
+  uses { Compiler } {
+  emela <- Compiler
+  emela.js_tests(source)
+}
+
+## `emela_c` for the tests of `source`.
+pub fn emela_c_tests(source: Artifact) -> Tests[CUnit]
+  fails CompileFailed | StepFailed
+  uses { Compiler } {
+  emela <- Compiler
+  emela.c_tests(source)
+}
+
+## `emela_wasm` for the tests of `source`.
+pub fn emela_wasm_tests(source: Artifact) -> Tests[Artifact]
+  fails CompileFailed | StepFailed
+  uses { Compiler } {
+  emela <- Compiler
+  emela.wasm_tests(source)
+}
+
+# ---- What goes in and out ----
+
+## The command line of the C compiler, which runs in `dir`: `flags`, the executable to make, then
+## `sources` and `libs`. The sources are relative to `dir`, or absolute.
+pub type CUnit(
+  dir: Artifact,
+  flags: List[String],
+  sources: List[String],
+  libs: List[String],
+  executable: String,
+)
+
+## A program that runs tests, and what is needed to read what it writes (TestReport.read_tests).
+pub type Tests[A](program: A, plan: TestPlan)
+
+## `names` are the tests that the program runs, in order. It writes the result of each as a line of
+## `event_prefix` and JSON.
+pub type TestPlan(names: List[String], filtered_out: Int, event_prefix: String)
+  derive Eq, Show, Decode
+
+## A program without errors. `sources` are the `.emel` files that were read, without those that
+## come with the compiler. `warnings` are what the compiler has to say about it.
+pub type Checked(sources: List[Artifact], warnings: List[Diagnostic])
+
+pub enum Severity { Error, Warning }
+  derive Eq, Show
+
+## A position in a file, from 1. `column` counts UTF-8 bytes.
+pub type Position(line: Int, column: Int) derive Eq, Show, Decode
+
+## `start` and `end` are None when the location is a whole file or directory.
+pub type Location(path: String, start: Option[Position], end: Option[Position])
+  derive Eq, Show, Decode
+
+pub type Diagnostic(
+  severity: Severity,
+  code: Option[String],
+  message: String,
+  location: Option[Location],
+  notes: List[String],
+)
+  derive Eq, Show, Decode
+
+## The program has errors. `rendered` is what `emela build` shows for them, and for the warnings.
+pub error CompileFailed(diagnostics: List[Diagnostic], rendered: String)
+
+## What a pipeline that does not handle the error ends with.
+impl CompileFailed: Show {
+  fn show(failure) {
+    CompileFailed(rendered:, ..) = failure
+    "the program does not compile\n\n#{rendered}"
+  }
+}
+
+# ---- The effect and its handler ----
+
+pub effect Compiler {
+  suspend fn check(source: Artifact) -> Checked fails CompileFailed | StepFailed
+  suspend fn js(source: Artifact) -> Artifact fails CompileFailed | StepFailed
+  suspend fn c(source: Artifact) -> CUnit fails CompileFailed | StepFailed
+  suspend fn wasm(source: Artifact) -> Artifact fails CompileFailed | StepFailed
+  suspend fn js_tests(source: Artifact) -> Tests[Artifact] fails CompileFailed | StepFailed
+  suspend fn c_tests(source: Artifact) -> Tests[CUnit] fails CompileFailed | StepFailed
+  suspend fn wasm_tests(source: Artifact) -> Tests[Artifact] fails CompileFailed | StepFailed
+}
+
+## Runs `emela compiler`. `program` is the name of `emela` on PATH or its path. `args` are added
+## when it compiles: `--no-opt`, or `--filter=text` for the tests whose name contains the text.
+pub handler EmelaCompiler(program: String, args: List[String]): Compiler {
+  init(program: String, args: List[String]) { Self(program:, args:) }
+
+  suspend fn check(source, resume) {
+    ws <- Workspace
+    answer = ask(self.program, ["check", ws.locate(source)])
+    resume(
+      Checked(sources: answer.sources.map(|path| ws.artifact(path)), warnings: answer.diagnostics),
+    )
+  }
+
+  suspend fn js(source, resume) {
+    resume(module(emit(self.program, source, "js", ["--require-main", ..self.args])))
+  }
+
+  suspend fn c(source, resume) {
+    resume(unit(emit(self.program, source, "native", ["--require-main", ..self.args])))
+  }
+
+  suspend fn wasm(source, resume) {
+    resume(module(emit(self.program, source, "wasm", ["--require-main", ..self.args])))
+  }
+
+  suspend fn js_tests(source, resume) {
+    output = emit(self.program, source, "js", ["--tests", ..self.args])
+    resume(Tests(program: module(output), plan: plan(output)))
+  }
+
+  suspend fn c_tests(source, resume) {
+    output = emit(self.program, source, "native", ["--tests", ..self.args])
+    resume(Tests(program: unit(output), plan: plan(output)))
+  }
+
+  suspend fn wasm_tests(source, resume) {
+    output = emit(self.program, source, "wasm", ["--tests", ..self.args])
+    resume(Tests(program: module(output), plan: plan(output)))
+  }
+}
+
+# ---- The answer of `emela compiler` ----
+
+## The version of the answers that this file reads.
+const API: Int = 1
+
+type Version(api: Int) derive Decode
+
+type Answer(
+  ok: Bool,
+  diagnostics: List[Diagnostic],
+  rendered: String,
+  sources: List[String],
+  output: Option[Output],
+)
+  derive Decode
+
+type Output(dir: String, entry: String, cc: Option[Cc], tests: Option[TestPlan]) derive Decode
+
+type Cc(flags: List[String], sources: List[String], libs: List[String], executable: String)
+  derive Decode
+
+impl Severity: Decode {
+  fn from_dynamic(d) {
+    Decode.from_dynamic(d) match {
+      "error"   -> Severity.Error
+      "warning" -> Severity.Warning
+      _         -> fail DecodeError(expected: "a severity", actual: d, path: [])
+    }
+  }
+}
+
+## Compiles into a directory of the workspace.
+fn emit(program: String, source: Artifact, target: String, flags: List[String]) -> Output
+  fails CompileFailed | StepFailed
+  uses { Command, Report, Workspace } {
+  ws <- Workspace
+  args = [ws.locate(source), "--target", target, ..flags]
+  dir = ws.output("emela", [program, ..args])
+  answer = ask(program, ["emit", ..args.append(["--out-dir", dir])])
+  answer.output match {
+    Some(output) -> output
+    None         -> fail unreadable("it has no output")
+  }
+}
+
+fn module(output: Output) -> Artifact uses { Workspace } {
+  ws <- Workspace
+  ws.artifact(Path.join(output.dir, output.entry))
+}
+
+fn unit(output: Output) -> CUnit fails StepFailed uses { Workspace } {
+  ws <- Workspace
+  output.cc match {
+    Some(Cc(flags:, sources:, libs:, executable:)) -> {
+      CUnit(dir: ws.artifact(output.dir), flags:, sources:, libs:, executable:)
+    }
+    None -> fail unreadable("it has no command line for C")
+  }
+}
+
+fn plan(output: Output) -> TestPlan fails StepFailed {
+  output.tests match {
+    Some(plan) -> plan
+    None       -> fail unreadable("it has no tests")
+  }
+}
+
+## The answer to a request, when the program has no errors. Reports the warnings.
+fn ask(program: String, args: List[String]) -> Answer
+  fails CompileFailed | StepFailed
+  uses { Command, Report } {
+  cmd <- Command
+  report <- Report
+  output = cmd.run(Command.new(program, ["compiler", ..args])) escape {
+    ProgramNotFound(program:) -> fail StepFailed(
+      step: "emela",
+      message: "`#{program}` is not found",
+    )
+    OutputTooLarge(limit:, ..) -> fail unreadable("it is larger than #{limit} bytes")
+    CommandFailure(message:, ..) -> fail StepFailed(step: "emela", message:)
+  }
+  text = output.stdout |> Bytes.decode_utf8 |> Option.or("")
+  if String.trim(text) == "" {
+    # A compiler without `emela compiler`, or one that crashed.
+    errors = output.stderr |> Bytes.decode_utf8 |> Option.or("") |> String.trim
+    fail StepFailed(step: "emela", message: errors)
+  }
+  answer = read(text)
+  if !answer.ok {
+    fail CompileFailed(diagnostics: answer.diagnostics, rendered: answer.rendered)
+  }
+  report.warnings(answer.rendered)
+  answer
+}
+
+fn read(text: String) -> Answer fails StepFailed {
+  (|| {
+    json = Json.parse(text)
+    version: Version = Decode.from_dynamic(json)
+    if version.api != API {
+      fail unreadable("its version is #{version.api}, and this reads #{API}")
+    }
+    answer: Answer = Decode.from_dynamic(json)
+    answer
+  })() escape {
+    SyntaxError(message:, offset:) -> fail unreadable("#{message} at #{offset}")
+    DecodeError(expected:, ..)     -> fail unreadable("expected #{expected}")
+  }
+}
+
+fn unreadable(why: String) -> StepFailed {
+  StepFailed(step: "emela", message: "cannot read the answer of `emela compiler`: #{why}")
+}

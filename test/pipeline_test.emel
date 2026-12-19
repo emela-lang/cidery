@@ -1,0 +1,197 @@
+# Pipelines with a command that starts no program: what they run, and what they make
+# of the answers of `emela compiler` and of the programs.
+
+import Std.Bytes
+import Std.Command.{Command, Exited, Output, Request, Signaled}
+import Std.FileSystem.{TestFileSystem, TestFiles}
+import Std.State.{State}
+
+import CCompile.{Cc, CCompile, cc}
+import Compiler.{
+  CompileFailed,
+  Compiler,
+  EmelaCompiler,
+  TestPlan,
+  emela_c,
+  emela_js,
+  emela_js_tests,
+  emela_wasm,
+}
+import Launch.{Hosts, Launch, exec, node, wasmtime}
+import Report
+import Report.{Report, Silent}
+import TestReport
+import TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
+import Workspace.{Artifact, LocalWorkspace, StepFailed, Workspace, source}
+
+## Records each request. `emela` answers with `compiler`, and every other program with `program`.
+handler Machine(compiler: Output, program: Output): Command {
+  init(compiler: Output, program: Output) { Self(compiler:, program:) }
+
+  suspend fn run(request, resume) {
+    st <- State[List[Request]]
+    st.update(|received| received.append([request]))
+    resume(if request.program == "emela" { self.compiler } else { self.program })
+  }
+}
+
+fn exited(code: Int, stdout: String) -> Output {
+  Output(status: Exited(code:), stdout: Bytes.encode_utf8(stdout), stderr: Bytes.encode_utf8(""))
+}
+
+fn command_line(request: Request) -> String {
+  [request.program, ..request.args].join(" ")
+}
+
+fn observe(
+  compiler: Output,
+  program: Output,
+  body: fn() -> String uses { CCompile, Compiler, Launch, Report, Workspace },
+) -> (String, List[String]) {
+  ((result, received), _) = State.run(TestFiles(files: [], directories: []), || {
+    State.run([], || {
+      with TestFileSystem, Machine(compiler:, program:), Silent {
+        with LocalWorkspace(root: "out") {
+          with EmelaCompiler(program: "emela", args: ["--filter=a"]) {
+            with Cc(program: "cc", args: ["-g"]), Hosts(js: "node", wasmtime: "wasmtime") { body() }
+          }
+        }
+      }
+    })
+  })
+  (result, received.map(command_line))
+}
+
+fn emitted(output: String) -> Output {
+  exited(
+    0,
+    "{\"api\":1,\"ok\":true,\"diagnostics\":[],\"rendered\":\"\",\"sources\":[],\"output\":#{output}}",
+  )
+}
+
+fn output_json(target: String, entry: String, cc: String, tests: String) -> String {
+  place = "\"target\":\"#{target}\",\"dir\":\"o\",\"entry\":\"#{entry}\""
+  "{#{place},\"http_service\":false,\"cc\":#{cc},\"tests\":#{tests}}"
+}
+
+fn ended(
+  pipeline: fn() -> Output fails CompileFailed | StepFailed uses {
+    CCompile,
+    Compiler,
+    Launch,
+    Report,
+    Workspace,
+  },
+) -> String uses { CCompile, Compiler, Launch, Report, Workspace } {
+  (|| "exit #{Report.exit_code(pipeline())}")() escape {
+    CompileFailed(diagnostics:, rendered:) -> "#{diagnostics.length()} #{rendered}"
+    StepFailed(step:, message:)            -> "#{step}: #{message}"
+  }
+}
+
+fn js() -> Output
+  fails CompileFailed | StepFailed
+  uses { Compiler, Launch, Workspace } {
+  source("app") |> emela_js |> node(["x"])
+}
+
+@test
+fn a_js_program_runs_on_the_js_host() {
+  compiler = emitted(output_json("js", "main.mjs", "null", "null"))
+  (result, commands) = observe(compiler, exited(3, ""), || ended(js))
+  assert result == "exit 3"
+  assert commands.head().map(|command| {
+    command.starts_with(
+      "emela compiler emit ./app --target js --require-main --filter=a --out-dir ",
+    )
+  })
+    == Some(True)
+  assert commands.drop(1) == ["node ./o/main.mjs x"]
+}
+
+@test
+fn a_native_program_goes_through_the_c_compiler() {
+  unit = "{\"flags\":[\"-O2\"],\"sources\":[\"main.c\"],\"libs\":[\"-lm\"],\"executable\":\"main\"}"
+  compiler = emitted(output_json("native", "main.c", unit, "null"))
+  (result, commands) = observe(compiler, exited(0, ""), || {
+    ended(|| source("app") |> emela_c |> cc |> exec(["x"]))
+  })
+  assert result == "exit 0"
+  assert commands.drop(1) == ["cc -O2 -o main main.c -lm -g", "./o/main x"]
+}
+
+@test
+fn a_component_runs_on_wasmtime() {
+  compiler = emitted(output_json("wasm", "main.wasm", "null", "null"))
+  (_, commands) = observe(compiler, exited(0, ""), || {
+    ended(|| source("app") |> emela_wasm |> wasmtime(["x"]))
+  })
+  assert commands.drop(1) == ["wasmtime run -S p3=y --dir . ./o/main.wasm x"]
+}
+
+@test
+fn errors_of_the_program_stop_the_pipeline() {
+  diagnostic = "{\"severity\":\"error\",\"code\":\"E2101\",\"message\":\"m\",\"location\":null,\"notes\":[]}"
+  answer = "{\"api\":1,\"ok\":false,\"diagnostics\":[#{diagnostic}],\"rendered\":\"shown\",\"sources\":[],\"output\":null}"
+  (result, commands) = observe(exited(1, answer), exited(0, ""), || ended(js))
+  assert result == "1 shown"
+  assert commands.length() == 1
+}
+
+@test
+fn an_answer_of_another_version_is_refused() {
+  (result, _) = observe(exited(0, "{\"api\":2}"), exited(0, ""), || ended(js))
+  assert result
+    == "emela: cannot read the answer of `emela compiler`: its version is 2, and this reads 1"
+}
+
+@test
+fn the_results_of_tests_are_read_with_their_plan() {
+  tests = "{\"names\":[\"a\"],\"filtered_out\":4,\"event_prefix\":\"@@\"}"
+  compiler = emitted(output_json("js", "main.mjs", "null", tests))
+  written = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"ok\"}\n"
+  (result, _) = observe(compiler, exited(0, written), || {
+    (|| {
+      tests = source("app") |> emela_js_tests
+      tests.program |> node([]) |> read_tests(tests.plan) |> TestReport.plain
+    })() escape {
+      CompileFailed(rendered:, ..) -> rendered
+      StepFailed(message:, ..)     -> message
+    }
+  })
+  assert result
+    == "running 1 test\ntest a ... ok\n\ntest result: ok. 1 passed; 0 failed; 4 filtered out\n"
+}
+
+@test
+fn an_error_that_ends_the_program_is_readable() {
+  assert "#{StepFailed(step: "cc", message: "no file")}" == "cc: no file"
+}
+
+const PLAN: TestPlan = TestPlan(names: ["a", "b", "c"], filtered_out: 0, event_prefix: "@@")
+
+@test
+fn a_program_that_ends_early_fails_the_test_it_was_in() {
+  text = "loose@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"ok\"}\n"
+  output = Output(
+    status: Signaled(signal: 11),
+    stdout: Bytes.encode_utf8(text),
+    stderr: Bytes.encode_utf8(""),
+  )
+  report = read_tests(output, PLAN)
+  assert TestReport.results(report)
+    == [
+      TestResult(name: "a", outcome: Passed),
+      TestResult(name: "b", outcome: Aborted(code: 139, not_run: 1)),
+    ]
+  assert !TestReport.passed(report)
+}
+
+@test
+fn a_failed_assert_has_its_place() {
+  text = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"defect\",\"message\":\"m\",\"location\":\"x:1:2\"}\n"
+  plan = TestPlan(names: ["a"], ..PLAN)
+  report = read_tests(exited(1, text), plan)
+  assert TestReport.results(report)
+    == [TestResult(name: "a", outcome: Defect(message: "m", location: Some("x:1:2")))]
+}

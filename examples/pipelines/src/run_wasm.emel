@@ -1,0 +1,11 @@
+# Runs the app on Wasmtime.
+
+import Cidery.Compiler.{emela_wasm}
+import Cidery.Launch.{wasmtime}
+import Cidery.Report.{show}
+import Cidery.Tools.{Tools}
+import Cidery.Workspace.{source}
+
+fn main() {
+  with Tools { source("app") |> emela_wasm |> wasmtime([]) |> show }
+}

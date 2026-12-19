@@ -15,7 +15,20 @@ pub opaque type Artifact(path: String)
 
 ## A step of a recipe could not make its artifact. `step` is the name of the tool, and `message` is
 ## for people.
-pub error StepFailed(step: String, message: String) derive Show
+pub error StepFailed(step: String, message: String)
+
+impl StepFailed: Show {
+  fn show(failure) {
+    StepFailed(step:, message:) = failure
+    "#{step}: #{message}"
+  }
+}
+
+## Where a pipeline starts: the file or the directory at `path`.
+pub fn source(path: String) -> Artifact uses { Workspace } {
+  ws <- Workspace
+  ws.artifact(path)
+}
 
 ## Opens artifacts. For the handlers of steps, and for the program that starts a recipe.
 pub effect Workspace {

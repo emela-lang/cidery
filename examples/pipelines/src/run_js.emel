@@ -1,0 +1,12 @@
+# Bundles the app and runs it.
+
+import Cidery.Compiler.{emela_js}
+import Cidery.JsBundle.{bundle}
+import Cidery.Launch.{node}
+import Cidery.Report.{show}
+import Cidery.Tools.{Tools}
+import Cidery.Workspace.{source}
+
+fn main() {
+  with Tools { source("app") |> emela_js |> bundle |> node([]) |> show }
+}

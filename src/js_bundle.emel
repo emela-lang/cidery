@@ -9,6 +9,12 @@ import Std.Path
 import Tool
 import Workspace.{Artifact, StepFailed, Workspace}
 
+## Bundles `entry` and the modules it imports into one ES module.
+pub fn bundle(entry: Artifact) -> Artifact fails StepFailed uses { JsBundle } {
+  js <- JsBundle
+  js.bundle(entry)
+}
+
 pub effect JsBundle {
   ## Bundles `entry`, an ES module, and the modules it imports into one ES module for Node.js and
   ## Bun. The modules of the host (`node:fs`) stay imports.
