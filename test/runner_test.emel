@@ -1,0 +1,163 @@
+# When a tool runs again, and what a plan shows.
+
+import Std.Bytes
+import Std.Command
+import Std.Command.{Command, Exited, Output, Request}
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
+import Std.Process.{Args, EXIT_FAILURE, StdoutText, TestStdout}
+import Std.State.{State}
+
+import Runner.{RunOrPlan, Runner}
+import Workspace.{LocalWorkspace, StepFailed, Workspace}
+
+## The arguments of the program.
+pub handler Arguments(list: List[String]): Args {
+  init(list: List[String]) { Self(list:) }
+
+  fn get(index) { self.list.get(index) }
+
+  fn list() { self.list }
+}
+
+## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
+## the arguments, except for `--version`.
+handler Maker(version: String): Command {
+  init(version: String) { Self(version:) }
+
+  suspend fn run(request, resume) {
+    st <- State[List[String]]
+    fs <- FileSystem
+    if request.args == ["--version"] {
+      resume(output(0, self.version))
+    } else {
+      st.update(|ran| ran.append([request.args.join(" ")]))
+      fs.write_text(request.args.last().or("none"), "made") escape { _ -> panic("cannot write") }
+      resume(output(if request.args.head() == Some("bad") { 1 } else { 0 }, ""))
+    }
+  }
+}
+
+fn output(code: Int, stdout: String) -> Output {
+  Output(status: Exited(code:), stdout: Bytes.encode_utf8(stdout), stderr: Bytes.encode_utf8(""))
+}
+
+## Runs each of `sessions` on the files that the ones before it left. Gives what the tool was
+## started with, and what was printed.
+fn observe(
+  sessions: List[fn() -> () uses { Async, FileSystem, State[List[String]], State[StdoutText] }],
+) -> (List[String], String) {
+  ((((), ran), text), _) = State.run(TestFiles(files: [], directories: [".", "./o"]), || {
+    State.run(StdoutText(text: ""), || {
+      State.run([], || with TestFileSystem { sessions.each(|session| session()) })
+    })
+  })
+  (ran, text.text)
+}
+
+## Makes `o/x` with `arg`, out of an input with the identity `id`.
+fn make(args: List[String], version: String, arg: String, id: Option[String]) -> ()
+  uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  with TestStdout, Arguments(list: args), Maker(version:), LocalWorkspace(root: "o"), RunOrPlan {
+    ws <- Workspace
+    runner <- Runner
+    request = Command.new("tool", [arg, "./o/x"])
+    (|| { _ = runner.make("tool", request, [ws.made("in", id)], "./o/x") })() escape {
+      StepFailed(..) -> ()
+    }
+  }
+}
+
+fn build(arg: String, id: Option[String]) -> ()
+  uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  make([], "1", arg, id)
+}
+
+fn plan(arg: String, id: Option[String]) -> ()
+  uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  make(["plan"], "1", arg, id)
+}
+
+@test
+fn the_same_input_is_not_made_again() {
+  (ran, _) = observe([|| build("a", Some("1")), || build("a", Some("1"))])
+  assert ran == ["a ./o/x"]
+}
+
+@test
+fn another_input_is_made_again() {
+  (ran, _) = observe([|| build("a", Some("1")), || build("a", Some("2"))])
+  assert ran.length() == 2
+}
+
+@test
+fn other_arguments_make_it_again() {
+  (ran, _) = observe([|| build("a", Some("1")), || build("b", Some("1"))])
+  assert ran == ["a ./o/x", "b ./o/x"]
+}
+
+@test
+fn another_version_of_the_tool_makes_it_again() {
+  (ran, _) = observe([|| build("a", Some("1")), || make([], "2", "a", Some("1"))])
+  assert ran.length() == 2
+}
+
+@test
+fn an_unknown_input_is_always_made() {
+  (ran, _) = observe([|| build("a", None), || build("a", None)])
+  assert ran.length() == 2
+}
+
+@test
+fn what_a_failed_tool_left_is_made_again() {
+  (ran, _) = observe(
+    [
+      || build("a", Some("1")),
+      || build("bad", Some("1")),
+      || build("a", Some("1")),
+      || build("bad", Some("1")),
+      || build("bad", Some("1")),
+    ],
+  )
+  assert ran.length() == 5
+}
+
+@test
+fn a_plan_tells_what_a_run_would_do() {
+  (ran, text) = observe(
+    [
+      || plan("a", Some("1")),
+      || plan("a", Some("1")),
+      || build("a", Some("1")),
+      || plan("a", Some("1")),
+      || plan("a", Some("2")),
+    ],
+  )
+  assert ran == ["a ./o/x"]
+  new = "tool      + ./o/x  (new)\n            tool a ./o/x\n"
+  assert text
+    == "#{new}#{new}tool      = ./o/x  (unchanged)\ntool      ~ ./o/x  (changed)\n            tool a ./o/x\n"
+}
+
+@test
+fn a_plan_tells_what_is_always_made() {
+  (_, text) = observe([|| build("a", None), || plan("a", None)])
+  assert text == "tool      ~ ./o/x  (always made)\n            tool a ./o/x\n"
+}
+
+@test
+fn the_end_of_a_planned_pipeline_is_not_run() {
+  (_, text) = observe(
+    [
+      || {
+        with TestStdout, Arguments(list: ["plan"]), Maker(version: "1"), LocalWorkspace(root: "o") {
+          with RunOrPlan {
+            runner <- Runner
+            code = runner.last("prints it", || EXIT_FAILURE)
+            assert code != EXIT_FAILURE
+          }
+        }
+      },
+    ],
+  )
+  assert text == "            prints it\n"
+}

@@ -9,11 +9,13 @@ import Compiler.{EmelaCompiler}
 import JsBundle.{Rolldown}
 import Launch.{Hosts}
 import Report.{ReportToStderr}
+import Runner.{RunOrPlan}
 import Workspace.{LocalWorkspace}
 
 ## A handler for every step, and those of the host that they need.
 pub layer Tools {
   Process
+  RunOrPlan
   LocalWorkspace(root: ".cidery")
   ReportToStderr
   EmelaCompiler(program: "emela", args: [])

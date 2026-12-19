@@ -1,9 +1,10 @@
 # The step that runs a program. A program that ends with an exit code other than 0 is not a failure
 # of the step: the code is in the Output.
 
-import Std.Command.{Command, Output}
+import Std.Command
+import Std.Command.{Output}
 
-import Tool
+import Runner.{Runner}
 import Workspace.{Artifact, StepFailed, Workspace}
 
 ## Runs an ES module with `args` on the JS host, and waits until it ends.
@@ -38,18 +39,21 @@ pub handler Hosts(js: String, wasmtime: String): Launch {
 
   suspend fn js(entry, args, resume) {
     ws <- Workspace
-    resume(Tool.output("run", Command.new(self.js, [ws.locate(entry), ..args])))
+    runner <- Runner
+    resume(runner.run("run", Command.new(self.js, [ws.locate(entry), ..args])))
   }
 
   suspend fn executable(file, args, resume) {
     ws <- Workspace
-    resume(Tool.output("run", Command.new(ws.locate(file), args)))
+    runner <- Runner
+    resume(runner.run("run", Command.new(ws.locate(file), args)))
   }
 
   suspend fn component(file, args, resume) {
     ws <- Workspace
+    runner <- Runner
     # The program sees the working directory, as on the other hosts.
     flags = ["run", "-S", "p3=y", "--dir", ".", ws.locate(file), ..args]
-    resume(Tool.output("run", Command.new(self.wasmtime, flags)))
+    resume(runner.run("run", Command.new(self.wasmtime, flags)))
   }
 }

@@ -8,6 +8,7 @@ import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
 
 import Compiler.{TestPlan}
 import Report
+import Runner.{Runner}
 
 ## The results of the tests of `plan` in `output`.
 pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {
@@ -25,10 +26,13 @@ pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {
 }
 
 ## Prints `report` as `emela test --reporter plain` does. The exit code tells whether all passed.
-pub fn show_tests(report: TestReport) -> ExitCode uses { Stdout } {
-  out <- Stdout
-  out.print(plain(report))
-  if passed(report) { EXIT_SUCCESS } else { EXIT_FAILURE }
+pub fn show_tests(report: TestReport) -> ExitCode uses { Runner } {
+  runner <- Runner
+  runner.last("prints the results of the tests, and fails if one failed", || {
+    out <- Stdout
+    out.print(plain(report))
+    if passed(report) { EXIT_SUCCESS } else { EXIT_FAILURE }
+  })
 }
 
 pub enum Outcome {

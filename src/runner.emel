@@ -1,0 +1,168 @@
+# Where the steps start their programs. A program whose inputs have not changed does not run again,
+# and a pipeline can be planned instead of run.
+
+import Std.Bytes
+import Std.Command.{Command, Exited, Output, Request}
+import Std.FileSystem.{FileSystem}
+import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
+
+import Tool
+import Workspace
+import Workspace.{Artifact, StepFailed, Workspace}
+
+pub effect Runner {
+  ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
+  ## `inputs` or in `request`.
+  suspend fn make(step: String, request: Request, inputs: List[Artifact], out: String) -> Artifact
+    fails StepFailed
+  ## Runs `request` for what it writes to its standard streams.
+  suspend fn run(step: String, request: Request) -> Output fails StepFailed
+  ## The compiler has made `artifact`, in a plan as well. `about` describes it.
+  suspend fn compiled(step: String, artifact: Artifact, about: String) -> () fails StepFailed
+  ## The end of a pipeline. `print` shows the result, and `about` stands for it in a plan.
+  fn last(about: String, print: fn() -> ExitCode uses { Stdout }) -> ExitCode
+}
+
+## Uncached is a file that is there, and whose inputs are not all known.
+enum Change { New, Changed, Unchanged, Uncached }
+  derive Eq
+
+## Runs the programs. With the argument `plan` it shows what it would run instead.
+##
+## What a file was made of is kept next to it, in a file that ends with `.key`.
+pub handler RunOrPlan(planning: Bool): Runner {
+  init() {
+    args <- Args
+    Self(planning: args.get(0) == Some("plan"))
+  }
+
+  suspend fn make(step, request, inputs, out, resume) {
+    ws <- Workspace
+    ids = inputs.filter_map(|input| ws.identity(input))
+    key = if ids.length() == inputs.length() {
+      Some("#{ids}\n#{request}\n#{version(step, request)}")
+    } else {
+      None
+    }
+    change = change(out, key)
+    if self.planning {
+      show(step, change, out)
+      if change != Unchanged { detail(words(request)) }
+    } else if change != Unchanged {
+      # A tool that fails may leave half a file, which must not look finished.
+      forget(step, out)
+      Tool.run(step, request)
+      remember(step, out, key)
+    }
+    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
+  }
+
+  suspend fn run(step, request, resume) {
+    if self.planning {
+      line(step, "$ #{words(request)}")
+      nothing = Bytes.encode_utf8("")
+      resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
+    } else {
+      resume(Tool.output(step, request))
+    }
+  }
+
+  suspend fn compiled(step, artifact, about, resume) {
+    ws <- Workspace
+    out = ws.locate(artifact)
+    key = ws.identity(artifact)
+    if self.planning {
+      show(step, change(out, key), out)
+      detail(about)
+    } else {
+      remember(step, out, key)
+    }
+    resume(())
+  }
+
+  fn last(about, print) {
+    if self.planning {
+      detail(about)
+      EXIT_SUCCESS
+    } else {
+      print()
+    }
+  }
+}
+
+# ---- What a file was made of ----
+
+## Whether `out` has to be made.
+fn change(out: String, key: Option[String]) -> Change uses { FileSystem } {
+  fs <- FileSystem
+  before = (|| Some(fs.read_text(key_file(out))))() escape { _ -> None }
+  if !fs.exists(out) || before == None {
+    New
+  } else if key == None {
+    Uncached
+  } else if before == key {
+    Unchanged
+  } else {
+    Changed
+  }
+}
+
+fn forget(step: String, out: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  if fs.exists(key_file(out)) {
+    fs.remove(key_file(out)) escape {
+      _ -> fail StepFailed(step:, message: "cannot remove `#{key_file(out)}`")
+    }
+  }
+}
+
+## Without a key, `""`: the file is there, and is made again the next time.
+fn remember(step: String, out: String, key: Option[String]) -> ()
+  fails StepFailed
+  uses { FileSystem } {
+  fs <- FileSystem
+  fs.write_text(key_file(out), key.or("")) escape {
+    _ -> fail StepFailed(step:, message: "cannot write `#{key_file(out)}`")
+  }
+}
+
+fn key_file(out: String) -> String {
+  "#{out}.key"
+}
+
+## What the tool says about itself, so that another version of it makes the file again.
+fn version(step: String, request: Request) -> String fails StepFailed uses { Command } {
+  output = Tool.output(step, Request(args: ["--version"], ..request))
+  "#{output.stdout |> Bytes.decode_utf8}"
+}
+
+# ---- The plan ----
+
+fn show(step: String, change: Change, out: String) -> () uses { Stdout } {
+  line(
+    step,
+    change match {
+      New       -> "+ #{out}  (new)"
+      Changed   -> "~ #{out}  (changed)"
+      Unchanged -> "= #{out}  (unchanged)"
+      Uncached  -> "~ #{out}  (always made)"
+    },
+  )
+}
+
+fn detail(text: String) -> () uses { Stdout } {
+  line("", "  #{text}")
+}
+
+fn line(step: String, text: String) -> () uses { Stdout } {
+  out <- Stdout
+  out.print_line("#{step}#{spaces(10 - step.length())}#{text}")
+}
+
+fn words(request: Request) -> String {
+  [request.program, ..request.args].join(" ")
+}
+
+fn spaces(count: Int) -> String {
+  if count <= 0 { "" } else { " #{spaces(count - 1)}" }
+}

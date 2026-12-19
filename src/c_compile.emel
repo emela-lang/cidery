@@ -1,10 +1,10 @@
 # The step that makes an executable out of the C sources of the Emela compiler.
 
-import Std.Command.{Command}
+import Std.Command
 import Std.Path
 
 import Compiler.{CUnit}
-import Tool
+import Runner.{Runner}
 import Workspace.{Artifact, StepFailed, Workspace}
 
 ## Compiles and links what `emela_c` wrote. The artifact is the executable.
@@ -26,9 +26,10 @@ pub handler Cc(program: String, args: List[String]): CCompile {
 
   suspend fn executable(unit, resume) {
     ws <- Workspace
+    runner <- Runner
     dir = ws.locate(unit.dir)
     args = List.flatten([unit.flags, ["-o", unit.executable], unit.sources, unit.libs, self.args])
-    Tool.run("cc", Command.in_dir(Command.new(self.program, args), dir))
-    resume(ws.artifact(Path.join(dir, unit.executable)))
+    request = Command.in_dir(Command.new(self.program, args), dir)
+    resume(runner.make("cc", request, [unit.dir], Path.join(dir, unit.executable)))
   }
 }

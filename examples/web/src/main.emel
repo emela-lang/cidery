@@ -8,10 +8,11 @@ import Std.Process.{Args, EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Process, Stderr,
 import Cidery
 import Cidery.EmelaCompile.{EmelaCli}
 import Cidery.JsBundle.{Esbuild, JsBundle, Rolldown}
+import Cidery.Runner.{RunOrPlan}
 import Cidery.Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 fn main() -> ExitCode {
-  with Process, LocalWorkspace(root: ".cidery"), EmelaCli(program: "emela") {
+  with Process, RunOrPlan, LocalWorkspace(root: ".cidery"), EmelaCli(program: "emela") {
     args <- Args
     err <- Stderr
     args.get(0) match {

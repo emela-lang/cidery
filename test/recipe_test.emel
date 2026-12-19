@@ -4,11 +4,14 @@
 import Std.Bytes
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{TestFileSystem, TestFiles}
+import Std.Process.{StdoutText, TestStdout}
 import Std.State.{State}
 
 import EmelaCompile.{EmelaCli, EmelaCompile}
 import JsBundle.{Esbuild, JsBundle, Rolldown}
 import Lib
+import Runner.{RunOrPlan, Runner}
+import RunnerTest.{Arguments}
 import Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## Records each request and answers with `output`.
@@ -42,13 +45,15 @@ fn exited(code: Int, stdout: String, stderr: String) -> Output {
 ## Gives the result, the commands in order, and the files.
 fn observe(
   output: Output,
-  body: fn() -> String uses { Command, EmelaCompile, Workspace },
+  body: fn() -> String uses { EmelaCompile, Runner, Workspace },
 ) -> (String, List[Request], TestFiles) {
-  ((result, received), files) = State.run(TestFiles(files: [], directories: []), || {
-    State.run([], || {
-      with TestFileSystem, Answer(output:) {
-        with LocalWorkspace(root: "out"), EmelaCli(program: "emela") { body() }
-      }
+  (((result, received), _), files) = State.run(TestFiles(files: [], directories: []), || {
+    State.run(StdoutText(text: ""), || {
+      State.run([], || {
+        with TestFileSystem, Arguments(list: []), TestStdout, Answer(output:) {
+          with LocalWorkspace(root: "out"), RunOrPlan, EmelaCli(program: "emela") { body() }
+        }
+      })
     })
   })
   (result, received, files)

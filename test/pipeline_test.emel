@@ -4,6 +4,7 @@
 import Std.Bytes
 import Std.Command.{Command, Exited, Output, Request, Signaled}
 import Std.FileSystem.{TestFileSystem, TestFiles}
+import Std.Process.{StdoutText, TestStdout}
 import Std.State.{State}
 
 import CCompile.{Cc, CCompile, cc}
@@ -20,6 +21,8 @@ import Compiler.{
 import Launch.{Hosts, Launch, exec, node, wasmtime}
 import Report
 import Report.{Report, Silent}
+import Runner.{RunOrPlan}
+import RunnerTest.{Arguments}
 import TestReport
 import TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
 import Workspace.{Artifact, LocalWorkspace, StepFailed, Workspace, source}
@@ -48,15 +51,19 @@ fn observe(
   program: Output,
   body: fn() -> String uses { CCompile, Compiler, Launch, Report, Workspace },
 ) -> (String, List[String]) {
-  ((result, received), _) = State.run(TestFiles(files: [], directories: []), || {
-    State.run([], || {
-      with TestFileSystem, Machine(compiler:, program:), Silent {
-        with LocalWorkspace(root: "out") {
-          with EmelaCompiler(program: "emela", args: ["--filter=a"]) {
-            with Cc(program: "cc", args: ["-g"]), Hosts(js: "node", wasmtime: "wasmtime") { body() }
+  (((result, received), _), _) = State.run(TestFiles(files: [], directories: [".", "./o"]), || {
+    State.run(StdoutText(text: ""), || {
+      State.run([], || {
+        with TestFileSystem, Arguments(list: []), TestStdout, Machine(compiler:, program:), Silent {
+          with LocalWorkspace(root: "out"), RunOrPlan {
+            with EmelaCompiler(program: "emela", args: ["--filter=a"]) {
+              with Cc(program: "cc", args: ["-g"]) {
+                with Hosts(js: "node", wasmtime: "wasmtime") { body() }
+              }
+            }
           }
         }
-      }
+      })
     })
   })
   (result, received.map(command_line))

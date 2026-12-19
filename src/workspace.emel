@@ -11,7 +11,10 @@ import Std.Path
 
 ## A file or a directory that a step reads or has made. It has neither Eq nor Show, so a recipe
 ## cannot tell two artifacts apart.
-pub opaque type Artifact(path: String)
+##
+## `id` tells what is in it: two artifacts with the same `id` have the same contents. It is None for
+## a file that no step made, because nothing tells what a tool reads besides it.
+pub opaque type Artifact(path: String, id: Option[String])
 
 ## A step of a recipe could not make its artifact. `step` is the name of the tool, and `message` is
 ## for people.
@@ -35,6 +38,10 @@ pub effect Workspace {
   ## The artifact of the file or the directory at `path`, relative to the working directory of the
   ## build. Does not look whether it exists.
   fn artifact(path: String) -> Artifact
+  ## The artifact that a step made at `path`.
+  fn made(path: String, id: Option[String]) -> Artifact
+  ## The `id` of an artifact.
+  fn identity(artifact: Artifact) -> Option[String]
   ## The path of an artifact.
   fn locate(artifact: Artifact) -> String
   ## A directory for the output of `step`, which exists when this returns. The same `step` and
@@ -47,7 +54,11 @@ pub effect Workspace {
 pub handler LocalWorkspace(root: String): Workspace {
   init(root: String) { Self(root:) }
 
-  fn artifact(path) { Artifact(path: explicit(path)) }
+  fn artifact(path) { Artifact(path: explicit(path), id: None) }
+
+  fn made(path, id) { Artifact(path: explicit(path), id:) }
+
+  fn identity(artifact) { artifact.id }
 
   fn locate(artifact) { artifact.path }
 
@@ -70,7 +81,7 @@ fn explicit(path: String) -> String {
 }
 
 ## A name for `key` that is short enough for a directory. Not a cryptographic hash.
-fn digest(key: List[String]) -> String {
+pub fn digest(key: List[String]) -> String {
   # The length in front of each part tells ["ab"] and ["a", "b"] apart.
   text = key.map(|part| "#{String.length(part)}:#{part}") |> List.join("")
   "#{polynomial(text, 257)}-#{polynomial(text, 263)}"

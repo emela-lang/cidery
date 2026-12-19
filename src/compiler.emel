@@ -10,6 +10,7 @@ import Std.Json.{SyntaxError}
 import Std.Path
 
 import Report.{Report}
+import Runner.{Runner}
 import Workspace.{Artifact, StepFailed, Workspace}
 
 # ---- Steps ----
@@ -185,7 +186,15 @@ type Answer(
 )
   derive Decode
 
-type Output(dir: String, entry: String, cc: Option[Cc], tests: Option[TestPlan]) derive Decode
+## `digest` is None for a compiler that does not give it.
+type Output(
+  dir: String,
+  entry: String,
+  digest: Option[String],
+  cc: Option[Cc],
+  tests: Option[TestPlan],
+)
+  derive Decode
 
 type Cc(flags: List[String], sources: List[String], libs: List[String], executable: String)
   derive Decode
@@ -203,27 +212,33 @@ impl Severity: Decode {
 ## Compiles into a directory of the workspace.
 fn emit(program: String, source: Artifact, target: String, flags: List[String]) -> Output
   fails CompileFailed | StepFailed
-  uses { Command, Report, Workspace } {
+  uses { Command, Report, Runner, Workspace } {
   ws <- Workspace
   args = [ws.locate(source), "--target", target, ..flags]
   dir = ws.output("emela", [program, ..args])
   answer = ask(program, ["emit", ..args.append(["--out-dir", dir])])
   answer.output match {
-    Some(output) -> output
-    None         -> fail unreadable("it has no output")
+    Some(output) -> {
+      count = answer.sources.length()
+      files = if count == 1 { "1 file" } else { "#{count} files" }
+      runner <- Runner
+      runner.compiled("emela", module(output), "#{target}, from #{files}")
+      output
+    }
+    None -> fail unreadable("it has no output")
   }
 }
 
 fn module(output: Output) -> Artifact uses { Workspace } {
   ws <- Workspace
-  ws.artifact(Path.join(output.dir, output.entry))
+  ws.made(Path.join(output.dir, output.entry), output.digest)
 }
 
 fn unit(output: Output) -> CUnit fails StepFailed uses { Workspace } {
   ws <- Workspace
   output.cc match {
     Some(Cc(flags:, sources:, libs:, executable:)) -> {
-      CUnit(dir: ws.artifact(output.dir), flags:, sources:, libs:, executable:)
+      CUnit(dir: ws.made(output.dir, output.digest), flags:, sources:, libs:, executable:)
     }
     None -> fail unreadable("it has no command line for C")
   }

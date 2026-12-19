@@ -2,24 +2,33 @@
 
 import Std.Bytes.{Bytes}
 import Std.Command.{Exited, Output, Signaled}
-import Std.Process.{ExitCode, Process, Stderr, Stdout}
+import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 
+import Runner.{Runner}
 import Workspace.{Artifact, Workspace}
 
 ## Prints the path of `artifact`.
-pub fn show_path(artifact: Artifact) -> () uses { Stdout, Workspace } {
+pub fn show_path(artifact: Artifact) -> ExitCode uses { Runner, Workspace } {
   ws <- Workspace
-  out <- Stdout
-  out.print_line(ws.locate(artifact))
+  runner <- Runner
+  path = ws.locate(artifact)
+  runner.last("prints the path of the result", || {
+    out <- Stdout
+    out.print_line(path)
+    EXIT_SUCCESS
+  })
 }
 
 ## Prints what a program wrote, and gives its exit code.
-pub fn show(output: Output) -> ExitCode uses { Stderr, Stdout } {
-  out <- Stdout
+pub fn show(output: Output) -> ExitCode uses { Runner, Stderr } {
+  runner <- Runner
   err <- Stderr
-  out.print(text(output.stdout))
   err.print(text(output.stderr))
-  Process.exit_code(exit_code(output))
+  runner.last("prints what the program wrote, and ends with its exit code", || {
+    out <- Stdout
+    out.print(text(output.stdout))
+    Process.exit_code(exit_code(output))
+  })
 }
 
 ## The exit code that a shell gives for how the program ended.
