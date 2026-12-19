@@ -12,7 +12,7 @@ pub fn emela_to_js(source: Artifact) -> Artifact
   uses { EmelaCompile, JsBundle } {
   emela <- EmelaCompile
   js <- JsBundle
-  js.bundle(emela.to_js(source))
+  source |> emela.to_js |> js.bundle
 }
 ```
 
