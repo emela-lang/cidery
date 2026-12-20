@@ -35,6 +35,62 @@ tests.program |> cc |> exec([]) |> read_tests(tests.plan) |> show_tests
 `emela_c` gives the command line of a C compiler, and `cc` takes one, so `emela_js |> cc` is a type
 error.
 
+## Start
+
+Cidery is an experiment, and no release of Emela can build it yet. It needs an `emela` from the
+branch `experimental/compiler-api` of the repository of Emela, as `emela` on your PATH:
+
+```sh
+cargo build --release -p emela-cli    # makes target/release/emela
+```
+
+To see it work, with `rolldown` on your PATH as well:
+
+```sh
+cd examples/pipelines
+emela pome install
+emela run src/bundle.emel
+emela run src/test_native.emel
+```
+
+To build a program of your own, put the pipelines in a project next to it, such as `build/`:
+
+```
+my-app/
+  Pome.toml
+  src/main.emel
+  build/
+    Pome.toml
+    src/bundle.emel
+```
+
+`build/Pome.toml` points to a clone of this repository, as a path from `build/`:
+
+```toml
+[pome]
+name = "example.com/my-app/build"
+version = "0.1.0"
+emela = "0.29.2"
+
+[dependencies]
+"github.com/emela-lang/cidery" = "v0.1.0"
+
+[replace]
+"github.com/emela-lang/cidery" = { path = "../../cidery" }
+```
+
+`build/src/bundle.emel` is the file at the top of this page, with `source(".")`. Paths are relative
+to the directory you are in, so run it from `my-app`:
+
+```sh
+(cd build && emela pome install)
+emela run build/src/bundle.emel            # prints the path of the bundle
+emela run build/src/bundle.emel -- plan    # shows what it would do
+```
+
+The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS and native. The
+tools are the ones on your PATH: Cidery does not fetch them.
+
 ## Plan
 
 With the argument `plan`, a pipeline shows what it would do. The file of the pipeline is the same:
@@ -92,31 +148,6 @@ with Tools, Esbuild(program: "esbuild", minify: True, args: []) {
 
 A pipeline that fails ends with exit code 1 and says why. `show` and `show_tests` give the exit code
 of the program and of the tests.
-
-## Status
-
-An experiment, which no release of Emela can build yet. It runs on JS and native, and needs an
-`emela` built from one of these branches:
-
-- `experimental/std-command` has `Std.Command`, which is enough for `EmelaCompile` (compiles to JS
-  with `emela build`) and `JsBundle`
-- `experimental/compiler-api` has `emela compiler` as well, which `EmelaCompiler` starts
-
-Not there yet: fetching the tools.
-`emela`, `rolldown` and `esbuild` are the ones on your PATH.
-
-## Try it
-
-`emela` (from `experimental/compiler-api`) and `rolldown` have to be on your PATH.
-
-```sh
-cd examples/pipelines
-emela pome install
-emela run src/bundle.emel
-emela run src/test_native.emel
-```
-
-`examples/web` chooses the bundler with an argument, and works with `experimental/std-command`.
 
 ## Adding a tool
 

@@ -1,7 +1,7 @@
 # Artifacts, and the place they are kept in.
 #
-# A recipe only passes artifacts from one step to the next. What an artifact is on the host is known
-# to the handlers of the steps, through the effect Workspace. A recipe that looks inside an artifact
+# A pipeline only passes artifacts from one step to the next. What an artifact is on the host is known
+# to the handlers of the steps, through the effect Workspace. A fn that looks inside an artifact
 # therefore has Workspace in its `uses`, and one that does not is a sequence of steps that does not
 # depend on what the steps produce.
 
@@ -9,14 +9,14 @@ import Std.FileSystem.{FileSystem, FileAccessDenied, NotADirectory, FileSystemFa
 import Std.Bytes
 import Std.Path
 
-## A file or a directory that a step reads or has made. It has neither Eq nor Show, so a recipe
+## A file or a directory that a step reads or has made. It has neither Eq nor Show, so a pipeline
 ## cannot tell two artifacts apart.
 ##
 ## `id` tells what is in it: two artifacts with the same `id` have the same contents. It is None for
 ## a file that no step made, because nothing tells what a tool reads besides it.
 pub opaque type Artifact(path: String, id: Option[String])
 
-## A step of a recipe could not make its artifact. `step` is the name of the tool, and `message` is
+## A step of a pipeline could not make its artifact. `step` is the name of the tool, and `message` is
 ## for people.
 pub error StepFailed(step: String, message: String)
 
@@ -33,7 +33,7 @@ pub fn source(path: String) -> Artifact uses { Workspace } {
   ws.artifact(path)
 }
 
-## Opens artifacts. For the handlers of steps, and for the program that starts a recipe.
+## Opens artifacts. For the handlers of steps, and for the start of a pipeline.
 pub effect Workspace {
   ## The artifact of the file or the directory at `path`, relative to the working directory of the
   ## build. Does not look whether it exists.

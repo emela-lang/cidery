@@ -1,0 +1,110 @@
+# The step `bundle` with a command that starts no program: what the bundlers are started with, and
+# how a tool that fails comes back.
+
+import Std.Bytes
+import Std.Command.{Command, Exited, Output, Request}
+import Std.FileSystem.{TestFileSystem, TestFiles}
+import Std.Process.{StdoutText, TestStdout}
+import Std.State.{State}
+
+import JsBundle.{Esbuild, JsBundle, Rolldown, bundle}
+import Runner.{RunOrPlan, Runner}
+import RunnerTest.{Arguments}
+import Workspace.{LocalWorkspace, StepFailed, Workspace, source}
+
+## Records each request and answers with `output`.
+handler Answer(output: Output): Command {
+  init(output: Output) { Self(output:) }
+
+  suspend fn run(request, resume) {
+    st <- State[List[Request]]
+    st.update(|received| received.append([request]))
+    resume(self.output)
+  }
+}
+
+## A bundler written in Emela, to see that the step takes any handler.
+handler Renamed: JsBundle {
+  suspend fn bundle(entry, resume) {
+    ws <- Workspace
+    resume(ws.artifact("#{ws.locate(entry)}.bundled"))
+  }
+}
+
+fn exited(code: Int, stdout: String, stderr: String) -> Output {
+  Output(
+    status: Exited(code:),
+    stdout: Bytes.encode_utf8(stdout),
+    stderr: Bytes.encode_utf8(stderr),
+  )
+}
+
+## Runs `body` with `output` as the answer to every command. Gives the result and the commands in
+## order.
+fn observe(
+  output: Output,
+  body: fn() -> String uses { Runner, Workspace },
+) -> (String, List[Request]) {
+  (((result, received), _), _) = State.run(TestFiles(files: [], directories: []), || {
+    State.run(StdoutText(text: ""), || {
+      State.run([], || {
+        with TestFileSystem, Arguments(list: []), TestStdout, Answer(output:) {
+          with LocalWorkspace(root: "out"), RunOrPlan { body() }
+        }
+      })
+    })
+  })
+  (result, received)
+}
+
+## The path of the bundle, or what the step failed with.
+fn outcome() -> String uses { JsBundle, Workspace } {
+  ws <- Workspace
+  (|| ws.locate(source("in/main.mjs") |> bundle))() escape {
+    StepFailed(step:, message:) -> "#{step}: #{message}"
+  }
+}
+
+@test
+fn rolldown_is_started_with_its_arguments() {
+  (path, received) = observe(exited(0, "", ""), || {
+    with Rolldown(program: "rolldown", minify: True, args: ["--sourcemap"]) { outcome() }
+  })
+  flags = ["--platform", "node", "--format", "esm", "--minify", "--sourcemap"]
+  assert received.map(|request| request.program) == ["rolldown"]
+  assert received.flat_map(|request| request.args) == ["./in/main.mjs", "--file", path, ..flags]
+}
+
+@test
+fn esbuild_is_started_with_its_arguments() {
+  (path, received) = observe(exited(0, "", ""), || {
+    with Esbuild(program: "esbuild", minify: False, args: []) { outcome() }
+  })
+  flags = ["--bundle", "--platform=node", "--format=esm", "--log-level=warning"]
+  assert received.map(|request| request.program) == ["esbuild"]
+  assert received.flat_map(|request| request.args)
+    == ["./in/main.mjs", "--outfile=#{path}", ..flags]
+}
+
+@test
+fn the_step_takes_a_handler_that_runs_no_tool() {
+  (path, received) = observe(exited(0, "", ""), || with Renamed { outcome() })
+  assert path == "./in/main.mjs.bundled"
+  assert received.length() == 0
+}
+
+@test
+fn a_tool_that_fails_is_heard() {
+  (result, _) = observe(exited(1, "progress", "bad source\n"), || {
+    with Esbuild(program: "esbuild", minify: True, args: []) { outcome() }
+  })
+  assert result == "esbuild: bad source"
+}
+
+@test
+fn a_tool_that_reports_on_standard_output_is_heard() {
+  (result, _) = observe(exited(2, "bad source\n", ""), || {
+    with Esbuild(program: "esbuild", minify: True, args: []) { outcome() }
+  })
+  assert result == "esbuild: bad source"
+}
