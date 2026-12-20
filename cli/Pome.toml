@@ -1,0 +1,19 @@
+[pome]
+name = "github.com/emela-lang/cidery/cli"
+version = "0.1.0"
+emela = "0.29.2"
+targets = ["native"]
+
+[dependencies]
+"github.com/emela-lang/blush" = "v0.1.0"
+"github.com/emela-lang/cidery" = "v0.1.0"
+
+[replace]
+"github.com/emela-lang/blush" = { path = "../../blush" }
+"github.com/emela-lang/cidery" = { path = ".." }
+
+[build]
+target = "native"
+
+[external]
+allow = ["github.com/emela-lang/cidery"]

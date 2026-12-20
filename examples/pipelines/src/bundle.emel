@@ -4,10 +4,10 @@ import Cidery.Emela.{Emela, emela_js}
 import Cidery.Local.{Local}
 import Cidery.Report.{show_path}
 import Cidery.Source.{source}
-import CideryJs.Bundler.{Rolldown, bundle}
+import CideryJs.Bundler.{Rolldown, BunBuild, bundle}
 
 fn main() {
-  with Local, Emela, Rolldown {
+  with Local, Emela, BunBuild {
     source("app") |> emela_js |> bundle |> show_path
   }
 }

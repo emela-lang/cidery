@@ -1,0 +1,59 @@
+# The pipelines of a project: the files with a `main` in its project of pipelines.
+
+import Std.FileSystem.{FileSystem}
+
+## `about` is the first line of the comment at the top of the file, or `""`.
+pub type Pipeline(name: String, path: String, about: String) derive Eq, Show
+
+## There is no project of pipelines in the working directory.
+pub error NoPipelines
+
+impl NoPipelines: Show {
+  fn show(_failure) { "there are no pipelines here: `cidery init` makes the first ones" }
+}
+
+## The directory with the pipelines: `build`, or the working directory if it is such a project.
+pub fn directory() -> String fails NoPipelines uses { FileSystem } {
+  fs <- FileSystem
+  if fs.exists("build/Pome.toml") && uses_cidery("build/Pome.toml") {
+    "build"
+  } else if fs.exists("Pome.toml") && uses_cidery("Pome.toml") {
+    "."
+  } else {
+    fail NoPipelines
+  }
+}
+
+## The pipelines in `directory`, by name.
+pub fn find(directory: String) -> List[Pipeline] uses { FileSystem } {
+  fs <- FileSystem
+  files = fs.list_directory(inside(directory, "src")) escape { _ -> [] }
+  files.sort().filter_map(|file| {
+    path = inside(directory, "src/#{file}")
+    text = if file.ends_with(".emel") { fs.read_text(path) escape { _ -> "" } } else { "" }
+    lines = text.split("\n")
+    if lines.any(|line| line.starts_with("fn main(")) {
+      Some(Pipeline(name: file.split(".emel").join(""), path:, about: about(lines)))
+    } else {
+      None
+    }
+  })
+}
+
+## The path of `file` in `directory`.
+pub fn inside(directory: String, file: String) -> String {
+  if directory == "." { file } else { "#{directory}/#{file}" }
+}
+
+fn about(lines: List[String]) -> String {
+  lines match {
+    [first, ..] where first.starts_with("# ") -> first.split("# ").drop(1).join("# ")
+    _                                         -> ""
+  }
+}
+
+fn uses_cidery(manifest: String) -> Bool uses { FileSystem } {
+  fs <- FileSystem
+  text = fs.read_text(manifest) escape { _ -> "" }
+  text.split("\n").any(|line| line.starts_with("\"github.com/emela-lang/cidery\" = \"v"))
+}

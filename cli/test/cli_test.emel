@@ -1,0 +1,168 @@
+import Std.FileSystem.{FileSystem}
+import Std.Process.{Stderr}
+
+import Cidery.CCompile.{CCompile, CUnit, Cc}
+import Cidery.Emela.{Checked, CompileFailed, EmelaCompile, Tests}
+import Cidery.Runner.{Runner}
+import Cidery.Testing.{observe}
+import Cidery.Workspace.{StepFailed, Workspace}
+
+import Init
+import Main.{Help, Init, ListAll, Start, Wrong, parse}
+import Pipelines
+import Pipelines.{NoPipelines, Pipeline}
+import Ready
+
+@test
+fn the_command_line() {
+  assert parse([]) == ListAll
+  assert parse(["--help"]) == Help
+  assert parse(["bundle", "plan", "x"]) == Start(name: "bundle", args: ["plan", "x"])
+  assert parse(["plan", "bundle"]) == Start(name: "bundle", args: ["plan"])
+  assert parse(["run", "plan", "-x"]) == Start(name: "plan", args: ["-x"])
+  assert parse(["init", "../cidery"]) == Init(home: Some("../cidery"))
+  assert parse(["plan", "a", "b"]) == Wrong("`plan` takes one pipeline")
+  assert parse(["--nope"]) == Wrong("unknown flag `--nope`")
+}
+
+const MANIFEST: String = "[dependencies]\n\"github.com/emela-lang/cidery\" = \"v0.1.0\"\n"
+
+fn found(files: List[(String, String)]) -> String {
+  observe([], files, [], || {
+    (|| {
+      directory = Pipelines.directory()
+      names = Pipelines.find(directory).map(|pipeline| "#{pipeline.name}:#{pipeline.about}")
+      "#{directory} #{names.join(",")}"
+    })() escape { NoPipelines -> "none" }
+  }).result
+}
+
+@test
+fn pipelines_are_files_with_a_main() {
+  files = [
+    ("build/Pome.toml", MANIFEST),
+    ("build/src/b.emel", "# Makes # b.\n# More.\n\nfn main() {}\n"),
+    ("build/src/a.emel", "fn main() -> Int { 1 }\n"),
+    ("build/src/shared.emel", "# No pipeline.\npub fn f() {}\n"),
+    ("build/src/notes.txt", "fn main() {}\n"),
+  ]
+  assert found(files) == "build a:,b:Makes # b."
+}
+
+@test
+fn a_project_of_pipelines_is_found_from_inside() {
+  assert found([("Pome.toml", MANIFEST), ("src/a.emel", "fn main() {}\n")]) == ". a:"
+  assert found([("Pome.toml", "[pome]\n"), ("src/main.emel", "fn main() {}\n")]) == "none"
+}
+
+## A compiler that reads `build/src/a.emel` and `lib.emel`.
+handler Fake: EmelaCompile {
+  suspend fn check(_source, resume) {
+    ws <- Workspace
+    sources = ["build/src/a.emel", "lib.emel"].map(|file| ws.artifact(file))
+    resume(Checked(sources:, warnings: []))
+  }
+
+  suspend fn c(_source, resume) {
+    ws <- Workspace
+    resume(
+      CUnit(
+        dir: ws.artifact("out"),
+        flags: [],
+        sources: ["main.c", "/host.c"],
+        libs: [],
+        executable: "main",
+      ),
+    )
+  }
+
+  suspend fn js(source, resume) { resume(source) }
+
+  suspend fn wasm(source, resume) { resume(source) }
+
+  suspend fn js_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
+
+  suspend fn c_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
+
+  suspend fn wasm_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
+}
+
+handler Unheard: Stderr {
+  fn print(_text) { () }
+
+  fn print_line(_text) { () }
+}
+
+## How often the C compiler runs when the pipeline is started, `change` happens, and it is started
+## again.
+fn builds(change: fn() -> () uses { FileSystem }) -> Int {
+  files = [
+    ("./build/src/a.emel", "1"),
+    ("build/Pome.toml", "1"),
+    ("build/Pome.lock", "1"),
+    ("./lib.emel", "1"),
+    ("/host.c", "1"),
+    ("out/main.c", ""),
+    ("./out/main", "made"),
+  ]
+  pipeline = Pipeline(name: "a", path: "build/src/a.emel", about: "")
+  observe([], files, [], || {
+    with Fake, Cc, Unheard {
+      (|| {
+        _ = Ready.executable(pipeline, "build", || ())
+        change()
+        Ready.executable(pipeline, "build", || ())
+      })() escape {
+        CompileFailed(rendered:, ..) -> rendered
+        StepFailed(message:, ..)     -> message
+      }
+    }
+  }).commands.length()
+}
+
+fn write(path: String) -> () uses { FileSystem } {
+  fs <- FileSystem
+  fs.write_text(path, "2") escape { _ -> panic("cannot write") }
+}
+
+@test
+fn an_executable_is_built_again_when_it_has_to_be() {
+  assert builds(|| ()) == 1
+  assert builds(|| write("./build/src/a.emel")) == 2
+  assert builds(|| write("./lib.emel")) == 2
+  assert builds(|| write("build/Pome.lock")) == 2
+  assert builds(|| write("/host.c")) == 2
+  assert builds(|| write("unrelated.emel")) == 1
+}
+
+fn started(files: List[(String, String)], home: Option[String]) -> String {
+  observe([], files, [], || {
+    fs <- FileSystem
+    (|| {
+      wrote = Init.init(home)
+      "#{wrote.join(" ")}\n#{fs.read_text(".gitignore") escape { _ -> "" }}"
+    })() escape { StepFailed(message:, ..) -> message }
+  }).result
+}
+
+const HOME: List[(String, String)] = [
+  ("../cidery/src/runner.emel", ""),
+  ("../cidery/../blush/Pome.toml", ""),
+]
+
+@test
+fn init_writes_the_first_pipelines() {
+  files = [("Pome.toml", ""), (".gitignore", "target/")].append(HOME)
+  wrote = "build/Pome.toml build/src/bundle.emel build/src/native.emel .gitignore"
+  assert started(files, Some("../cidery")) == "#{wrote}\ntarget/\n.cidery/\n"
+}
+
+@test
+fn init_does_not_touch_what_is_there() {
+  files = [("Pome.toml", ""), ("build/x", "")].append(HOME)
+  assert started(files, Some("../cidery")) == "`build` is there already"
+  assert started([], Some("../cidery")).starts_with("there is no Pome.toml here")
+  assert started([("Pome.toml", "")], Some("../nope")).contains(
+    "`../nope/src/runner.emel` is not found",
+  )
+}

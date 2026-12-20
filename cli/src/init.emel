@@ -1,0 +1,115 @@
+# `cidery init`: the first pipelines of a project of Emela.
+
+import Std.Command
+import Std.FileSystem.{FileSystem}
+
+import Cidery.Runner.{Runner}
+import Cidery.Workspace.{StepFailed}
+
+## The files to write, with their texts. `home` is a clone of Cidery, with one of Blush next to it.
+pub fn files(home: String) -> List[(String, String)] {
+  # The paths in the manifest are relative to `build`.
+  from = if home.starts_with("/") { home } else { "../#{home}" }
+  manifest = """
+    # The pipelines of this project. `cidery` lists them.
+
+    [pome]
+    name = "example.com/build"
+    version = "0.1.0"
+    emela = "0.29.2"
+
+    [dependencies]
+    "github.com/emela-lang/cidery" = "v0.1.0"
+    "github.com/emela-lang/cidery/plugins/js" = "v0.1.0"
+
+    # Until there is a release of Cidery.
+    [replace]
+    "github.com/emela-lang/blush" = { path = "#{from}/../blush" }
+    "github.com/emela-lang/cidery" = { path = "#{from}" }
+    "github.com/emela-lang/cidery/plugins/js" = { path = "#{from}/plugins/js" }
+
+    [external]
+    allow = ["github.com/emela-lang/cidery"]
+
+    """
+  bundle = """
+    # Makes one minified JS file.
+
+    import Cidery.Emela.{Emela, emela_js}
+    import Cidery.Local.{Local}
+    import Cidery.Report.{show_path}
+    import Cidery.Source.{source}
+    import CideryJs.Bundler.{Rolldown, bundle}
+
+    fn main() {
+      with Local, Emela, Rolldown { source(".") |> emela_js |> bundle |> show_path }
+    }
+
+    """
+  native = """
+    # Builds an executable and runs it.
+
+    import Cidery.CCompile.{Cc, cc}
+    import Cidery.Emela.{Emela, emela_c}
+    import Cidery.Exec.{exec}
+    import Cidery.Local.{Local}
+    import Cidery.Report.{show}
+    import Cidery.Source.{source}
+
+    fn main() {
+      with Local, Emela, Cc { source(".") |> emela_c |> cc |> exec([]) |> show }
+    }
+
+    """
+  [
+    ("build/Pome.toml", manifest),
+    ("build/src/bundle.emel", bundle),
+    ("build/src/native.emel", native),
+  ]
+}
+
+## Writes the files, and has `emela` lock the dependencies. Gives the paths of what it wrote.
+pub fn init(home: Option[String]) -> List[String]
+  fails StepFailed
+  uses { FileSystem, Runner } {
+  fs <- FileSystem
+  runner <- Runner
+  home = home match {
+    Some(home) -> home
+    None -> stop("give the path of a clone of Cidery: `cidery init ../cidery`, or set CIDERY_HOME")
+  }
+  if !fs.exists("Pome.toml") { stop("there is no Pome.toml here: start in a project of Emela") }
+  if fs.exists("build") { stop("`build` is there already") }
+  ["#{home}/src/runner.emel", "#{home}/../blush/Pome.toml"].each(|file| {
+    if !fs.exists(file) {
+      stop("`#{file}` is not found: `#{home}` has to be a clone of Cidery, next to one of Blush")
+    }
+  })
+  files = files(home)
+  (|| {
+    fs.create_directory("build/src")
+    files.each(|(path, text)| fs.write_text(path, text))
+  })() escape { _ -> stop("cannot write to `build`") }
+  ignored = ignore()
+  runner.build("emela", Command.in_dir(Command.new("emela", ["pome", "install"]), "build"))
+  files.map(|(path, _)| path).append(ignored)
+}
+
+## Adds `.cidery/` to `.gitignore`, if it is not in it.
+fn ignore() -> List[String] fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  text = fs.read_text(".gitignore") escape { _ -> "" }
+  if text.split("\n").any(|line| line == ".cidery/" || line == ".cidery") {
+    []
+  } else {
+    before = if text == "" || text.ends_with("\n") { text } else { "#{text}\n" }
+    fs.write_text(".gitignore", "#{before}.cidery/\n") escape {
+      _ -> stop("cannot write to `.gitignore`")
+    }
+    [".gitignore"]
+  }
+}
+
+fn stop[A](message: String) -> A fails StepFailed {
+  fail StepFailed(step: "init", message:)
+}

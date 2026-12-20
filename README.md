@@ -128,6 +128,38 @@ emela run build/src/bundle.emel -- plan    # shows what it would do
 
 The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS and native.
 
+## The command `cidery`
+
+`cli/` is a command that saves typing. It needs `emela` and `cc` on your PATH:
+
+```sh
+cd cli
+emela pome install
+emela build .
+cp target/emela/native/main ~/.local/bin/cidery    # or another directory on your PATH
+```
+
+In a project of Emela, with a clone of Cidery next to it:
+
+```sh
+cidery init ../cidery    # makes build/ with two pipelines
+cidery                   # lists them
+cidery plan native
+cidery native
+```
+
+| | |
+|---|---|
+| `cidery` | Lists the pipelines: the files in `build/src` with a `main`, with the first line of their comment |
+| `cidery <name> [arguments]` | Runs one. `cidery run <name>` is for a pipeline that is called `plan` or `init` |
+| `cidery plan <name>` | Shows what it would do |
+| `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
+
+It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
+Cidery or of a plugin, its `Pome.toml` or its `Pome.lock` has changed. Otherwise the executable starts
+without the compiler. Headers of the C files and a newer `emela` are not looked at: delete `.cidery`
+after those.
+
 ## Plan
 
 With the argument `plan`, a pipeline shows what it would do. The file of the pipeline is the same:

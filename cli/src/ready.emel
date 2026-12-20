@@ -1,0 +1,89 @@
+# Executables of the pipelines. One is built when something that it is made of has changed, and is
+# started as it is otherwise, without the compiler of Emela.
+
+import Std.FileSystem.{FileSystem}
+import Std.Process.{Stderr}
+
+import Cidery.CCompile.{CCompile, cc}
+import Cidery.Emela.{CompileFailed, EmelaCompile, emela_c}
+import Cidery.Runner.{Runner}
+import Cidery.Workspace
+import Cidery.Workspace.{StepFailed, Workspace}
+
+import Pipelines.{Pipeline, inside}
+
+## The path of an executable of `pipeline`. Calls `building` before it builds one.
+##
+## What it is made of is kept in `.cidery/pipelines`: the executable, a digest, and the files that
+## the digest is of.
+pub fn executable(
+  pipeline: Pipeline,
+  directory: String,
+  building: fn() -> () uses { Stderr },
+) -> String
+  fails CompileFailed | StepFailed
+  uses { CCompile, EmelaCompile, FileSystem, Runner, Stderr, Workspace } {
+  known(pipeline.name) match {
+    Some(path) -> path
+    None -> {
+      building()
+      build(pipeline, directory)
+    }
+  }
+}
+
+## The executable of the last build, if it is still good.
+fn known(name: String) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  record = fs.read_text(record_file(name)) escape { _ -> "" }
+  record.split("\n") match {
+    [path, before, ..files] where fs.exists(path) && digest(files) == Some(before) -> Some(path)
+    _                                                                              -> None
+  }
+}
+
+fn build(pipeline: Pipeline, directory: String) -> String
+  fails CompileFailed | StepFailed
+  uses { CCompile, EmelaCompile, FileSystem, Runner, Workspace } {
+  fs <- FileSystem
+  ws <- Workspace
+  emela <- EmelaCompile
+  source = ws.artifact(pipeline.path)
+  sources = emela.check(source).sources.map(|file| ws.locate(file))
+  manifest = [inside(directory, "Pome.toml"), inside(directory, "Pome.lock")]
+  # Read before the build: a file that changes meanwhile is then seen the next time.
+  first = digest(sources)
+  unit = source |> emela_c
+  # The C files of `@external` are compiled where they are. The other sources are in the output.
+  files = List.flatten([sources, manifest, unit.sources.filter(|file| file.starts_with("/"))])
+  path = ws.locate(cc(unit))
+  if first == digest(sources) {
+    write_record(pipeline.name, [path, digest(files).or(""), ..files])
+  }
+  path
+}
+
+fn write_record(name: String, lines: List[String]) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  (|| {
+    fs.create_directory(".cidery/pipelines")
+    fs.write_text(record_file(name), lines.join("\n"))
+  })() escape {
+    _ -> fail StepFailed(step: "cidery", message: "cannot write `#{record_file(name)}`")
+  }
+}
+
+fn record_file(name: String) -> String {
+  ".cidery/pipelines/#{name}"
+}
+
+## Of the paths and the contents of `files`. None if one cannot be read.
+fn digest(files: List[String]) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  texts = files.filter_map(|file| (|| Some(fs.read_text(file)))() escape { _ -> None })
+  if files != [] && texts.length() == files.length() {
+    Some(Workspace.digest(files.append(texts)))
+  } else {
+    None
+  }
+}

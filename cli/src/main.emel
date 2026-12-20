@@ -1,0 +1,154 @@
+# The command `cidery`.
+
+import Std.Env.{Env}
+import Std.Process
+import Std.Process.{Args, EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stderr, Stdout}
+
+import Blush.{Ink, bold, color, dim, pad_end}
+import Cidery.CCompile.{Cc}
+import Cidery.Emela.{CompileFailed, Emela}
+import Cidery.Local.{Local}
+import Cidery.Progress.{Silent}
+import Cidery.Workspace.{StepFailed}
+
+import Handover.{Exec, Handover}
+import Init
+import Pipelines
+import Pipelines.{NoPipelines, Pipeline}
+import Ready
+
+## What to do. `args` are for the pipeline.
+pub enum Action {
+  ListAll
+  Help
+  Version
+  Init(home: Option[String])
+  Start(name: String, args: List[String])
+  Wrong(message: String)
+}
+  derive Eq, Show
+
+const VERSION: String = "0.1.0"
+
+const USAGE: String = """
+  Usage:
+    cidery                      list the pipelines of this project
+    cidery <name> [arguments]   run a pipeline
+    cidery plan <name>          show what a pipeline would do
+    cidery init [path]          make the first pipelines, with the clone of Cidery at path
+
+  `cidery run <name>` runs a pipeline that has the name of a command.
+  """
+
+pub fn parse(args: List[String]) -> Action {
+  args match {
+    []                                     -> ListAll
+    ["help"]                               -> Help
+    ["--help"]                             -> Help
+    ["-h"]                                 -> Help
+    ["--version"]                          -> Version
+    ["-V"]                                 -> Version
+    ["init"]                               -> Init(home: None)
+    ["init", home]                         -> Init(home: Some(home))
+    ["init", ..]                           -> Wrong("`init` takes one path")
+    ["plan"]                               -> Wrong("which pipeline?")
+    ["run"]                                -> Wrong("which pipeline?")
+    ["plan", name]                         -> Start(name:, args: ["plan"])
+    ["plan", ..]                           -> Wrong("`plan` takes one pipeline")
+    ["run", name, ..rest]                  -> Start(name:, args: rest)
+    [flag, ..] where flag.starts_with("-") -> Wrong("unknown flag `#{flag}`")
+    [name, ..rest]                         -> Start(name:, args: rest)
+  }
+}
+
+## The steps of this program are run, never planned: the argument `plan` is for the pipeline.
+handler NoArguments: Args {
+  fn get(_index) { None }
+
+  fn list() { [] }
+}
+
+fn main() -> ExitCode {
+  action = with Process.Process {
+    args <- Args
+    parse(args.list())
+  }
+  with Local, NoArguments, Silent, Emela, Cc, Exec {
+    out <- Stdout
+    err <- Stderr
+    env <- Env
+    (|| {
+      action match {
+        ListAll -> {
+          out.print(listing(Pipelines.find(Pipelines.directory())))
+          EXIT_SUCCESS
+        }
+        Help -> {
+          out.print_line(USAGE)
+          EXIT_SUCCESS
+        }
+        Version -> {
+          out.print_line("cidery #{VERSION}")
+          EXIT_SUCCESS
+        }
+        Init(home:) -> {
+          home = home match {
+            Some(home) -> Some(home)
+            None       -> env.get("CIDERY_HOME")
+          }
+          Init.init(home).each(|path| out.print_line("wrote #{bold(path)}"))
+          out.print_line("\nTry `cidery plan native`.")
+          EXIT_SUCCESS
+        }
+        Start(name:, args:) -> {
+          directory = Pipelines.directory()
+          pipelines = Pipelines.find(directory)
+          pipelines.find(|pipeline| pipeline.name == name) match {
+            Some(pipeline) -> {
+              building = || err.print_line("building the pipeline `#{name}`")
+              handover <- Handover
+              path = Ready.executable(pipeline, directory, building)
+              reason = handover.become(path, args)
+              err.print_line("error: cannot start `#{path}`: #{reason}")
+              EXIT_FAILURE
+            }
+            None -> {
+              err.print("error: there is no pipeline `#{name}`\n\n#{listing(pipelines)}")
+              Process.exit_code(2)
+            }
+          }
+        }
+        Wrong(message) -> {
+          err.print_line("error: #{message}\n\n#{USAGE}")
+          Process.exit_code(2)
+        }
+      }
+    })() escape {
+      CompileFailed(rendered:, ..) -> {
+        err.print(rendered)
+        EXIT_FAILURE
+      }
+      StepFailed(step:, message:) -> {
+        err.print_line("error: #{step}: #{message}")
+        EXIT_FAILURE
+      }
+      NoPipelines -> {
+        err.print_line("error: #{NoPipelines}")
+        EXIT_FAILURE
+      }
+    }
+  }
+}
+
+fn listing(pipelines: List[Pipeline]) -> String uses { Ink } {
+  widths = pipelines.map(|pipeline| pipeline.name.length())
+  width = widths.fold(0, |most, next| if next > most { next } else { most })
+  lines = pipelines.map(|Pipeline(name:, about:, ..)| {
+    if about == "" {
+      "  #{name |> color(208) |> bold}\n"
+    } else {
+      "  #{name |> color(208) |> bold |> pad_end(width + 2)}#{dim(about)}\n"
+    }
+  })
+  "Pipelines:\n#{lines.join("")}"
+}
