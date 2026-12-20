@@ -1,11 +1,15 @@
 # The role of a C compiler, which makes an executable out of C sources that a compiler wrote, and the
 # one that fills it.
 
+import Std.Bytes
 import Std.Command
+import Std.Command.{Output}
+import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Kinds.{Executable}
 import Runner.{Runner}
+import Workspace
 import Workspace.{File, StepFailed, Workspace}
 
 ## Compiles and links `unit`.
@@ -44,7 +48,53 @@ pub handler CcCli(program: String, args: List[String]): CCompile {
     dir = ws.locate(unit.dir)
     args = List.flatten([unit.flags, ["-o", unit.executable], unit.sources, unit.libs, self.args])
     request = Command.in_dir(Command.new(self.program, args), dir)
-    file = runner.make("cc", request, [unit.dir], Path.join(dir, unit.executable))
+    id = Workspace.own_id(unit.dir) match {
+      Some(id) -> Some(id)
+      None -> {
+        ask = List.flatten([unit.flags, ["-MM"], unit.sources, self.args])
+        identity(runner.ask("cc", Command.in_dir(Command.new(self.program, ask), dir)), dir)
+      }
+    }
+    file = runner.make(
+      "cc",
+      request,
+      [Workspace.with_id(unit.dir, id)],
+      Path.join(dir, unit.executable),
+    )
     resume(Executable(file:))
   }
+}
+
+## Tells what is in the files that `cc -MM` names in `output`: every file that the compiler would read,
+## without the headers of the system. None if it failed, as the compiler then will with a message.
+fn identity(output: Output, dir: String) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  rules = output.stdout |> Bytes.decode_utf8 |> Option.or("")
+  files = dependencies(rules)
+  paths = files.map(|file| if file.starts_with("/") { file } else { Path.join(dir, file) })
+  texts = paths.filter_map(|path| (|| Some(fs.read_text(path)))() escape { _ -> None })
+  if Command.success(output) && files != [] && texts.length() == files.length() {
+    Some(Workspace.digest(files.append(texts)))
+  } else {
+    None
+  }
+}
+
+## The files after the `:` of each rule for make, in which a backslash stands before a line break, a
+## space and a `#`, and `$$` is a `$`.
+fn dependencies(rules: String) -> List[String] {
+  space = "\u{0}"
+  one_line = rules.split("\\\n").join(" ").split("\\ ").join(space)
+  one_line.split("\n").flat_map(|rule| {
+    rule.split(": ").drop(1).join(": ").split(" ").filter(|file| file != "").map(|file| {
+      file.split(space).join(" ").split("\\#").join("#").split("$$").join("$")
+    })
+  })
+}
+
+@test
+fn the_rules_for_make_are_read() {
+  rules = "main.o: main.c a.h \\\n  /x/my\\ dir/b.h\nc.o: c\\#.c $$d.h\n"
+  assert dependencies(rules) == ["main.c", "a.h", "/x/my dir/b.h", "c#.c", "$d.h"]
+  assert dependencies("") == []
 }

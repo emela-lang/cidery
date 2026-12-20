@@ -265,8 +265,11 @@ See `examples/protobuf`.
 (`--version`) are the same as the last time. The compiler always runs, and gives a digest of what it
 wrote; a change of the source that does not change the output, such as a comment, stops there.
 
-- A program of Emela with host files of its own (`@external` with a file) has no digest, because they
-  may read any file. Its later steps always run
+- For C, `cc` is asked which files it reads (`cc -MM`), when the compiler does not tell: a program of
+  Emela with C files of its own (`@external`) is compiled again when one of them, or a header that they
+  include, has changed
+- A program of Emela with JS files of its own has no digest, because they may import any file. Its
+  later steps always run
 - So they do after a program that imports a package, until `with_module` provides it, and after a
   `js_file`
 - The files that the arguments of a handler name (`--config`), the system headers and the libraries

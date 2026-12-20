@@ -1,22 +1,55 @@
 import CCompile.{CUnit, CcCli, cc}
-import Testing.{observe}
+import Std.FileSystem.{FileSystem}
+import Testing.{exited, observe}
 import Workspace.{StepFailed, Workspace}
 
-@test
-fn it_is_started_with_the_unit() {
-  seen = observe([], [("./o/main.c", "")], [], || {
+## The commands for a unit that is compiled, and again after `change`. `cc` says that it reads
+## `main.c` and `/h/host.h`.
+fn commands(id: Option[String], change: fn() -> () uses { FileSystem }) -> List[String] {
+  files = [("./o/main.c", "1"), ("/h/host.h", "1"), ("./o/main", "")]
+  observe([], files, [("cc", exited(0, "main.o: main.c /h/host.h\n", ""))], || {
     ws <- Workspace
     unit = CUnit(
-      dir: ws.file("o"),
+      dir: ws.made("o", id),
       flags: ["-O2"],
       sources: ["main.c"],
       libs: ["-lm"],
       executable: "main",
     )
     with CcCli(program: "cc", args: ["-g"]) {
-      (|| ws.locate(cc(unit).file))() escape { StepFailed(message:, ..) -> message }
+      (|| {
+        _ = cc(unit)
+        change()
+        ws.locate(cc(unit).file)
+      })() escape { StepFailed(message:, ..) -> message }
     }
-  })
-  assert seen.result == "./o/main"
-  assert seen.commands == ["cc -O2 -o main main.c -lm -g"]
+  }).commands
+}
+
+fn compiled(commands: List[String]) -> List[String] {
+  commands.filter(|command| command.contains(" -o "))
+}
+
+fn put(path: String) -> () uses { FileSystem } {
+  fs <- FileSystem
+  fs.write_text(path, "2") escape { _ -> panic("cannot write") }
+}
+
+@test
+fn it_is_started_with_the_unit() {
+  assert compiled(commands(Some("1"), || ())) == ["cc -O2 -o main main.c -lm -g"]
+}
+
+@test
+fn what_it_reads_is_asked_when_the_unit_does_not_tell() {
+  assert commands(None, || ()).head() == Some("cc -O2 -MM main.c -g")
+  assert !commands(Some("1"), || ()).any(|command| command.contains("-MM"))
+}
+
+@test
+fn it_compiles_again_when_a_file_that_it_reads_changes() {
+  assert compiled(commands(None, || ())).length() == 1
+  assert compiled(commands(None, || put("./o/main.c"))).length() == 2
+  assert compiled(commands(None, || put("/h/host.h"))).length() == 2
+  assert compiled(commands(None, || put("/h/other.h"))).length() == 1
 }
