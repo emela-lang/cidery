@@ -41,7 +41,7 @@ These come with Cidery, as modules:
 
 | Module | `with` | Steps | Needs on PATH |
 |---|---|---|---|
-| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests` of `Cidery.Emela.TestReport` | `emela` |
+| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests` of `Cidery.Emela.TestReport` | `emela` |
 | `Cidery.CCompile` | `Cc` | `cc` | `cc` |
 | `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
 
@@ -53,6 +53,7 @@ pipelines next to Cidery:
 | [`plugins/js`](plugins/js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
 | | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
 | | `CideryJs.Modules` | | `js_file`, `with_module` |
+| [`plugins/protobuf`](plugins/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
 Each has a handler for other options, such as `RolldownCli(program:, minify:, args:)` in place of
@@ -66,7 +67,7 @@ There are two kinds:
 - A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
   the same pipeline
 
-Cidery has the steps that need no tool: `exec`, `show`, `show_path`.
+Cidery has the steps that need no tool: `exec`, `write_to`, `show`, `show_path`.
 
 ## Start
 
@@ -184,9 +185,9 @@ since the last `cidery install`, they do not start.
 
 | Tool | From |
 |---|---|
-| `wasmtime`, `bun`, `deno` | Their releases on GitHub |
+| `wasmtime`, `bun`, `deno`, `protoc-gen-emela` | Their releases on GitHub |
 | `node`, with `npm` | nodejs.org. Needs a version |
-| `rolldown`, `esbuild`, `webpack`, `webpack-cli`, `npm:<package>` | npm, which has to be there: install `node` as well, or have it on your PATH |
+| `rolldown`, `esbuild`, `webpack`, `webpack-cli`, `buf`, `npm:<package>` | npm, which has to be there: install `node` as well, or have it on your PATH |
 
 Commit `tools.lock` and `tools.npm.json`, which are written next to `tools.toml`. The first has the
 checksum that the makers of a tool publish, for macOS and Linux on arm64 and x64, and an archive with
@@ -233,6 +234,32 @@ a program, and `✗` has failed.
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
 `FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
 
+## Generated code
+
+Code that a tool writes is a pipeline of its own, which ends with `write_to` of `Cidery.Generated`:
+
+```emela
+with Local, Emela, Buf {
+  proto_module("proto") |> protoc_emela("Pb") |> emela_format |> write_to("app/src/pb")
+}
+```
+
+Commit the code. The pipelines that build the app read it as any other, and need no generator.
+
+```
+   proto
+|> buf         ✓ 2 files         protoc-gen-emela
+|> write_to    ~ app/src/pb      1 new, 1 removed, 1 unchanged
+                 + task_v1.emel
+                 - todo_v1.emel
+```
+
+`write_to` takes away the files that it wrote before and that are not made any more. It writes nothing
+if it would touch a file that it did not write, or one that was changed by hand since. It knows them
+from `.key` in the directory, which belongs in the repository with the code.
+
+See `examples/protobuf`.
+
 ## What runs again
 
 `cc` and `bundle` do not run when their input, their command line and the version of the tool
@@ -261,6 +288,7 @@ turns a failure into `StepFailed`:
 |---|---|
 | `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads |
 | `build(step, request)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
+| `write(step, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, file, about)` | Shows what the compiler made |
 | `run(step, request, what)` | A program that runs for its output |
 

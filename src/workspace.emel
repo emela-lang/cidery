@@ -80,6 +80,21 @@ pub fn own_id(file: File) -> Option[String] {
   file.id
 }
 
+## The names of the files in the directory `dir` and below it, relative to it, in order. Without hidden
+## ones.
+pub fn files_under(dir: String) -> List[String] uses { FileSystem } {
+  fs <- FileSystem
+  names = fs.list_directory(dir) escape { _ -> [] }
+  names.filter(|name| !name.starts_with(".")).flat_map(|name| {
+    path = Path.join(dir, name)
+    if fs.is_directory(path) {
+      files_under(path).map(|below| "#{name}/#{below}")
+    } else {
+      [name]
+    }
+  })
+}
+
 ## `file` with `id` in place of its own.
 pub fn with_id(file: File, id: Option[String]) -> File {
   File(id:, ..file)

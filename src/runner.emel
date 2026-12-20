@@ -37,6 +37,15 @@ pub effect Runner {
   suspend fn compiled(step: String, file: File, about: String) -> () fails StepFailed
   ## The step has done `what` without a program of its own, in a plan as well.
   fn did(step: String, what: String, about: String) -> ()
+  ## The step changes files of the project at `what`: `work` does it, and `details` name them. With no
+  ## `details` there is nothing to change. A plan shows them, and does not do the work.
+  suspend fn write(
+    step: String,
+    what: String,
+    about: String,
+    details: List[String],
+    work: fn() -> () fails StepFailed uses { FileSystem },
+  ) -> () fails StepFailed
   ## The end of a pipeline. `show` shows the result, and `about` stands for it in a plan.
   fn last(step: String, about: String, show: fn() -> ExitCode uses { Stdout }) -> ExitCode
 }
@@ -103,7 +112,7 @@ pub handler RunOrPlan(planning: Bool): Runner {
     Tool.run(step, request) escape {
       StepFailed(step:, message:) -> {
         progress <- Progress
-        progress.step(Broken, step, "does not compile", "")
+        progress.step(Broken, step, "failed", "")
         fail StepFailed(step:, message:)
       }
     }
@@ -146,6 +155,19 @@ pub handler RunOrPlan(planning: Bool): Runner {
       progress <- Progress
       progress.step(Done, step, what, about)
     }
+  }
+
+  suspend fn write(step, what, about, details, work, resume) {
+    if self.planning {
+      mark = if details == [] { Kept } else { Replace }
+      print(Progress.step_line(mark, step, what, about))
+      details.each(|detail| print(Progress.detail_line(detail)))
+    } else {
+      progress <- Progress
+      work()
+      progress.step(if details == [] { Kept } else { Done }, step, what, about)
+    }
+    resume(())
   }
 
   fn last(step, about, show) {

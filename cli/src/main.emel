@@ -106,7 +106,7 @@ fn main() -> ExitCode {
         }
         Install(tools:) -> {
           Install.install(Pipelines.directory(), tools).each(|tool| {
-            out.print_line("#{tool.name |> color(208) |> bold |> pad_end(12)}#{tool.version}")
+            out.print_line("#{tool.name |> color(208) |> bold |> pad_end(18)}#{tool.version}")
           })
           EXIT_SUCCESS
         }

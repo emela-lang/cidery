@@ -11,9 +11,11 @@ import Std.Json.{SyntaxError}
 import Std.Path
 
 import CCompile.{CUnit}
+import Generated.{Generated}
 import Kinds.{Artifact, JsModule, WasmComponent}
 import Progress.{Broken, Progress}
 import Runner.{Runner}
+import Tool
 import Workspace.{File, StepFailed, Workspace}
 
 ## `emela` from PATH.
@@ -111,6 +113,15 @@ pub fn emela_wasm_tests(project: EmelaProject) -> Tests[WasmComponent]
   emela.wasm_tests(project.file)
 }
 
+## Formats the Emela in `generated`, so that formatting the project later changes nothing.
+pub fn emela_format(generated: Generated) -> Generated
+  fails StepFailed
+  uses { EmelaCompile } {
+  emela <- EmelaCompile
+  emela.format(generated)
+  generated
+}
+
 # ---- What goes in and out ----
 
 ## A program that runs tests, and what is needed to read what it writes (TestReport.read_tests).
@@ -165,6 +176,8 @@ pub effect EmelaCompile {
   suspend fn js_tests(source: File) -> Tests[JsModule] fails CompileFailed | StepFailed
   suspend fn c_tests(source: File) -> Tests[CUnit] fails CompileFailed | StepFailed
   suspend fn wasm_tests(source: File) -> Tests[WasmComponent] fails CompileFailed | StepFailed
+  ## Formats the `.emel` files in place.
+  suspend fn format(files: Generated) -> () fails StepFailed
 }
 
 ## Runs `emela compiler`. `program` is the name of `emela` on PATH or its path. `args` are added
@@ -205,6 +218,36 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
   suspend fn wasm_tests(source, resume) {
     output = emit(self.program, source, "wasm", ["--tests", ..self.args])
     resume(Tests(program: component(output), plan: plan(output)))
+  }
+
+  suspend fn format(files, resume) {
+    ws <- Workspace
+    runner <- Runner
+    dir = ws.locate(files.dir)
+    files.names.filter(|name| name.ends_with(".emel")).each(|name| {
+      path = Path.join(dir, name)
+      # Through the standard streams: as files, only those of a project are formatted.
+      request = Command.new(self.program, ["fmt", "-"])
+        |> Command.with_stdin(Bytes.encode_utf8(read_text(path)))
+      output = runner.ask("emela", request)
+      Tool.expect("emela", output)
+      write_text(path, output.stdout |> Bytes.decode_utf8 |> Option.or(""))
+    })
+    resume(())
+  }
+}
+
+fn read_text(path: String) -> String fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  fs.read_text(path) escape {
+    _ -> fail StepFailed(step: "emela", message: "cannot read `#{path}`")
+  }
+}
+
+fn write_text(path: String, text: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  fs.write_text(path, text) escape {
+    _ -> fail StepFailed(step: "emela", message: "cannot write `#{path}`")
   }
 }
 

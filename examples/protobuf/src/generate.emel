@@ -1,0 +1,12 @@
+# Makes the code in app/src/pb out of the .proto files.
+
+import Cidery.Emela.{Emela, emela_format}
+import Cidery.Generated.{write_to}
+import Cidery.Local.{Local}
+import CideryProtobuf.{Buf, proto_module, protoc_emela}
+
+fn main() {
+  with Local, Emela, Buf {
+    proto_module("proto") |> protoc_emela("Pb") |> emela_format |> write_to("app/src/pb")
+  }
+}

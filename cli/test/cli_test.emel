@@ -86,6 +86,8 @@ handler Fake: EmelaCompile {
 
   suspend fn c_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
 
+  suspend fn format(_files, resume) { resume(()) }
+
   suspend fn wasm_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
 }
 

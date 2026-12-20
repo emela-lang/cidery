@@ -29,6 +29,10 @@ pub fn origin(tool: Tool) -> Option[Origin] {
     "wasmtime"    -> Some(GitHub(repository: "bytecodealliance/wasmtime", tag: "v#{version}"))
     "bun"         -> Some(GitHub(repository: "oven-sh/bun", tag: "bun-v#{version}"))
     "deno"        -> Some(GitHub(repository: "denoland/deno", tag: "v#{version}"))
+    "protoc-gen-emela" -> Some(
+      GitHub(repository: "Allianaab2m/protoc-gen-emela", tag: "v#{version}"),
+    )
+    "buf"         -> Some(Npm(package: "@bufbuild/buf"))
     "node"        -> Some(NodeJs)
     "rolldown"    -> Some(Npm(package: name))
     "esbuild"     -> Some(Npm(package: name))
@@ -48,6 +52,7 @@ pub fn archive(tool: Tool, platform: Platform) -> String {
     "wasmtime" -> "wasmtime-v#{version}-#{pick(platform, "aarch64-macos", "x86_64-macos", "aarch64-linux", "x86_64-linux")}.tar.xz"
     "bun" -> "bun-#{pick(platform, "darwin-aarch64", "darwin-x64", "linux-aarch64", "linux-x64")}.zip"
     "deno" -> "deno-#{pick(platform, "aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu")}.zip"
+    "protoc-gen-emela" -> "protoc-gen-emela_#{version}_#{pick(platform, "darwin_arm64", "darwin_amd64", "linux_arm64", "linux_amd64")}.tar.gz"
     _ -> "node-v#{version}-#{pick(platform, "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64")}.tar.gz"
   }
 }
@@ -57,10 +62,11 @@ pub fn commands(tool: Tool, platform: Platform) -> List[(String, String)] {
   file = archive(tool, platform)
   dir = [".tar.xz", ".tar.gz", ".zip"].fold(file, |name, suffix| name.split(suffix).join(""))
   tool.name match {
-    "wasmtime" -> [("wasmtime", "#{dir}/wasmtime")]
-    "bun"      -> [("bun", "#{dir}/bun")]
-    "deno"     -> [("deno", "deno")]
-    _          -> ["node", "npm", "npx"].map(|name| (name, "#{dir}/bin/#{name}"))
+    "wasmtime"         -> [("wasmtime", "#{dir}/wasmtime")]
+    "bun"              -> [("bun", "#{dir}/bun")]
+    "deno"             -> [("deno", "deno")]
+    "protoc-gen-emela" -> [("protoc-gen-emela", "protoc-gen-emela")]
+    _                  -> ["node", "npm", "npx"].map(|name| (name, "#{dir}/bin/#{name}"))
   }
 }
 
@@ -136,7 +142,7 @@ pub fn checked(name: String, version: String) -> Tool fails StepFailed {
   tool = Tool(name:, version:)
   if origin(tool) == None {
     stop(
-      "no tool is called `#{name}`: there are wasmtime, node, bun, deno, rolldown, esbuild, webpack, webpack-cli, and `npm:` with the name of a package",
+      "no tool is called `#{name}`: there are wasmtime, node, bun, deno, rolldown, esbuild, webpack, webpack-cli, buf, protoc-gen-emela, and `npm:` with the name of a package",
     )
   }
   if !exact(version) {

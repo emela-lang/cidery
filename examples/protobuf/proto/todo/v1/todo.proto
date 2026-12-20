@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package todo.v1;
+
+message Todo {
+  string id = 1;
+  string title = 2;
+  bool done = 3;
+}

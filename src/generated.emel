@@ -1,0 +1,158 @@
+# Source code that a step made, and the step that puts it in a project.
+#
+# What was written is kept next to the code, in `.key`: the name of each file and a digest of it. It
+# belongs in the repository with the code, so that a clone knows as well which files are written by
+# hand. Those are never touched.
+
+import Std.FileSystem.{FileSystem}
+import Std.Path
+import Std.Process.{EXIT_SUCCESS, ExitCode}
+
+import Kinds.{Artifact}
+import Runner.{Runner}
+import Workspace
+import Workspace.{File, StepFailed, Workspace}
+
+## Files of source code: `names` in the directory `dir`.
+pub type Generated(dir: File, names: List[String])
+
+impl Generated: Artifact {
+  fn file(artifact) { artifact.dir }
+}
+
+## What is to happen to a file. Edited is one that was written and then changed by hand, and Foreign
+## one that has the name of a new file but was not written by a step.
+pub enum Change { Add, Replace, Keep, Remove, Edited, Foreign }
+  derive Eq, Show
+
+## Compares the files to write, `new`, with the ones that are `there`, both names and texts, and with
+## what was `written` the last time, names and digests. The changes are in the order of the names.
+pub fn compare(
+  new: List[(String, String)],
+  there: List[(String, String)],
+  written: List[(String, String)],
+) -> List[(String, Change)] {
+  left = written.filter(|(name, _)| get(new, name) == None)
+  names = new.append(left).map(|(name, _)| name).sort()
+  names.filter_map(|name| {
+    touched = |text: String| get(written, name) != Some(Workspace.digest([text]))
+    change = (get(new, name), get(there, name)) match {
+      (None, None)                                        -> None
+      (Some(_), None)                                     -> Some(Add)
+      (Some(text), Some(old)) where text == old           -> Some(Keep)
+      (Some(_), Some(_)) where get(written, name) == None -> Some(Foreign)
+      (_, Some(old)) where touched(old)                   -> Some(Edited)
+      (Some(_), Some(_))                                  -> Some(Replace)
+      (None, Some(_))                                     -> Some(Remove)
+    }
+    change.map(|change| (name, change))
+  })
+}
+
+fn get(list: List[(String, String)], name: String) -> Option[String] {
+  list.find(|(key, _)| key == name).map(|(_, value)| value)
+}
+
+## Puts the files of `generated` in the directory `path`, and takes away the ones that it put there
+## before and that are not made any more. Writes nothing if it would touch a file written or changed
+## by hand.
+pub fn write_to(generated: Generated, path: String) -> ExitCode
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  from = ws.locate(generated.dir)
+  to = ws.locate(ws.file(path))
+  key = Path.join(to, ".key")
+  new = generated.names.map(|name| (name, read(Path.join(from, name))))
+  written = parse_key(text_of(key).or(""))
+  names = new.append(written).map(|(name, _)| name)
+  there = names.filter_map(|name| text_of(Path.join(to, name)).map(|text| (name, text)))
+  changes = compare(new, there, written)
+  named = |kind: Change| changes.filter(|(_, change)| change == kind).map(|(name, _)| name)
+  refuse(named(Edited), path, "was changed by hand: move the change elsewhere, or delete the file")
+  refuse(named(Foreign), path, "was not written by this step: move it away, or delete it")
+  runner.write("write_to", path, summary(changes), details(changes), || {
+    changes.each(|(name, change)| {
+      file = Path.join(to, name)
+      change match {
+        Remove -> remove(file)
+        Keep   -> ()
+        _      -> write(file, get(new, name).or(""))
+      }
+    })
+    write(key, show_key(new))
+  })
+  EXIT_SUCCESS
+}
+
+fn refuse(names: List[String], path: String, why: String) -> () fails StepFailed {
+  names match {
+    []         -> ()
+    [name, ..] -> fail StepFailed(step: "write_to", message: "`#{Path.join(path, name)}` #{why}")
+  }
+}
+
+fn summary(changes: List[(String, Change)]) -> String {
+  kinds = [(Add, "new"), (Replace, "changed"), (Remove, "removed"), (Keep, "unchanged")]
+  kinds.filter_map(|(kind, word)| {
+    count = changes.filter(|(_, change)| change == kind).length()
+    if count == 0 { None } else { Some("#{count} #{word}") }
+  }).join(", ")
+}
+
+fn details(changes: List[(String, Change)]) -> List[String] {
+  changes.filter_map(|(name, change)| {
+    change match {
+      Add     -> Some("+ #{name}")
+      Replace -> Some("~ #{name}")
+      Remove  -> Some("- #{name}")
+      _       -> None
+    }
+  })
+}
+
+# ---- .key ----
+
+fn show_key(files: List[(String, String)]) -> String {
+  lines = files.map(|(name, text)| "#{Workspace.digest([text])} #{name}\n").sort()
+  "# Written by Cidery, with the files named here. Do not edit.\n#{lines.join("")}"
+}
+
+fn parse_key(text: String) -> List[(String, String)] {
+  text.split("\n").filter_map(|line| {
+    line.split(" ") match {
+      [digest, ..name] where !line.starts_with("#") && name != [] -> Some((name.join(" "), digest))
+      _                                                           -> None
+    }
+  })
+}
+
+# ---- Files ----
+
+fn text_of(path: String) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  (|| Some(fs.read_text(path)))() escape { _ -> None }
+}
+
+fn read(path: String) -> String fails StepFailed uses { FileSystem } {
+  text_of(path) match {
+    Some(text) -> text
+    None       -> fail StepFailed(step: "write_to", message: "cannot read `#{path}`")
+  }
+}
+
+fn write(path: String, text: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  (|| {
+    fs.create_directory(path.split("/").reverse().drop(1).reverse().join("/"))
+    fs.write_text(path, text)
+  })() escape { _ -> fail StepFailed(step: "write_to", message: "cannot write `#{path}`") }
+}
+
+fn remove(path: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  fs.remove(path) escape {
+    _ -> fail StepFailed(step: "write_to", message: "cannot remove `#{path}`")
+  }
+}

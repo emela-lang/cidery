@@ -1,0 +1,90 @@
+# Protocol Buffers, for Cidery: the role of a compiler of `.proto` files, which starts a plugin
+# `protoc-gen-<language>` for the code, and the one that fills it.
+
+import Std.Command
+import Std.Dynamic.{Encode}
+import Std.FileSystem.{FileSystem}
+import Std.Json
+
+import Cidery.Generated.{Generated}
+import Cidery.Kinds.{Artifact}
+import Cidery.Runner.{Runner}
+import Cidery.Workspace.{File, StepFailed, Workspace, files_under}
+
+## `buf` from PATH.
+pub layer Buf { BufCli(program: "buf", args: []) }
+
+## A directory with `.proto` files. Only `proto_module` makes one.
+pub opaque type ProtoModule(file: File)
+
+impl ProtoModule: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+## Where a pipeline starts: the directory `path`, from which the imports in its `.proto` files are
+## written.
+pub fn proto_module(path: String) -> ProtoModule
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  runner <- Runner
+  ws <- Workspace
+  runner.start(path)
+  file = ws.file(path)
+  if !files_under(ws.locate(file)).any(|name| name.ends_with(".proto")) {
+    fail StepFailed(
+      step: "protobuf",
+      message: "`#{path}` has no .proto files: give the directory that their imports start from",
+    )
+  }
+  ProtoModule(file:)
+}
+
+## Generates Emela with protoc-gen-emela, which has to be on PATH. `module` is the name of the
+## directory that the code goes to: `Pb` for `src/pb`, or `""` for `src`.
+pub fn protoc_emela(protos: ProtoModule, module: String) -> Generated
+  fails StepFailed
+  uses { Protoc } {
+  options = if module == "" { [] } else { ["module=#{module}"] }
+  protoc(protos, "protoc-gen-emela", options)
+}
+
+## Generates code with `plugin`, a program on PATH, such as `protoc-gen-es`.
+pub fn protoc(protos: ProtoModule, plugin: String, options: List[String]) -> Generated
+  fails StepFailed
+  uses { Protoc } {
+  compiler <- Protoc
+  compiler.generate(protos.file, plugin, options)
+}
+
+pub effect Protoc {
+  suspend fn generate(protos: File, plugin: String, options: List[String]) -> Generated
+    fails StepFailed
+}
+
+## Runs `buf generate`. `program` is its name on PATH or its path, and `args` are added at the end of
+## the command line. A `buf.yaml` in the directory of the files is read, and a `buf.gen.yaml` is not.
+pub handler BufCli(program: String, args: List[String]): Protoc {
+  init(program: String, args: List[String]) { Self(program:, args:) }
+
+  suspend fn generate(protos, plugin, options, resume) {
+    ws <- Workspace
+    runner <- Runner
+    path = ws.locate(protos)
+    out = ws.output("buf", [self.program, path, plugin, ..List.append(options, self.args)])
+    template = Template(
+      version: "v2",
+      clean: True,
+      plugins: [Plugin(local: plugin, out:, opt: options)],
+    )
+    args = ["generate", path, "--template", Json.encode(template), ..self.args]
+    runner.build("buf", Command.new(self.program, args))
+    names = files_under(out)
+    count = names.length()
+    runner.did("buf", if count == 1 { "1 file" } else { "#{count} files" }, plugin)
+    resume(Generated(dir: ws.file(out), names:))
+  }
+}
+
+type Template(version: String, clean: Bool, plugins: List[Plugin]) derive Encode
+
+type Plugin(local: String, out: String, opt: List[String]) derive Encode
