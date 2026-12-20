@@ -6,7 +6,7 @@ import Std.Dynamic.{Decode, DecodeError}
 import Std.Json.{SyntaxError}
 import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
 
-import Blush.{Ink, Plain, bold, green, red}
+import Blush.{Ink, Plain, bold, dim, green, red}
 
 import Emela.{TestPlan}
 import Report
@@ -36,6 +36,36 @@ pub fn show_tests(report: TestReport) -> ExitCode uses { Ink, Runner } {
     out.print(text)
     if passed(report) { EXIT_SUCCESS } else { EXIT_FAILURE }
   })
+}
+
+## Prints the results of several programs with tests, each under its name: a line for one that passed,
+## and everything for one that did not. The exit code tells whether all passed.
+pub fn show_all_tests(reports: List[(String, TestReport)]) -> ExitCode uses { Ink, Runner } {
+  runner <- Runner
+  text = render_all(reports)
+  runner.last("show_all_tests", "prints the results of the tests, and fails if one failed", || {
+    out <- Stdout
+    out.print(text)
+    if reports.all(|(_, report)| passed(report)) { EXIT_SUCCESS } else { EXIT_FAILURE }
+  })
+}
+
+pub fn render_all(reports: List[(String, TestReport)]) -> String uses { Ink } {
+  count = |reports: List[TestReport], choose: fn(TestResult) -> Bool| {
+    reports.flat_map(results).filter(choose).length()
+  }
+  is_passed = |result: TestResult| result.outcome == Passed
+  lines = reports.map(|(name, report)| {
+    if passed(report) {
+      "#{verdict(True)}  #{name}  #{dim("#{count([report], is_passed)} passed")}\n"
+    } else {
+      "#{verdict(False)}  #{bold(name)}\n#{render(report)}\n"
+    }
+  })
+  all = reports.map(|(_, report)| report)
+  failed = count(all, |result| !is_passed(result))
+  total = "#{count(all, is_passed)} passed; #{failed} failed"
+  "#{lines.join("")}\ntests: #{verdict(failed == 0) |> bold}. #{total}\n"
 }
 
 pub enum Outcome {

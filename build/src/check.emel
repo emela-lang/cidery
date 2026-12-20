@@ -1,0 +1,25 @@
+# Looks for errors in every Pome here, and whether they are formatted.
+
+import Cidery.Emela.{Emela, emela_check, emela_format_check, emela_project}
+import Cidery.Local.{Local}
+
+const POMES: List[String] = [
+  ".",
+  "build",
+  "cli",
+  "examples/pipelines",
+  "examples/protobuf",
+  "examples/protobuf/app",
+  "plugins/js",
+  "plugins/protobuf",
+]
+
+fn main() {
+  with Local, Emela {
+    POMES.each(|path| {
+      pome = emela_project(path)
+      emela_check(pome)
+      emela_format_check(pome)
+    })
+  }
+}

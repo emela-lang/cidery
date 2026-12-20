@@ -41,7 +41,7 @@ These come with Cidery, as modules:
 
 | Module | `with` | Steps | Needs on PATH |
 |---|---|---|---|
-| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests` of `Cidery.Emela.TestReport` | `emela` |
+| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests`, `show_all_tests` of `Cidery.Emela.TestReport` | `emela` |
 | `Cidery.CCompile` | `Cc` | `cc` | `cc` |
 | `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
 
@@ -67,7 +67,7 @@ There are two kinds:
 - A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
   the same pipeline
 
-Cidery has the steps that need no tool: `exec`, `write_to`, `show`, `show_path`.
+Cidery has the steps that need no tool: `exec`, `install_as`, `write_to`, `show`, `show_path`.
 
 ## Start
 
@@ -137,10 +137,9 @@ The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS
 `tar` and `unzip` to install tools:
 
 ```sh
-cd cli
-emela pome install
-emela build .
-cp target/emela/native/main ~/.local/bin/cidery    # or another directory on your PATH
+(cd build && emela pome install)
+emela run build/src/cli.emel       # makes dist/cidery
+cp dist/cidery ~/.local/bin/       # or another directory on your PATH
 ```
 
 In a project of Emela, with a clone of Cidery next to it:
@@ -306,6 +305,18 @@ lines. See `test/cc_test.emel`.
 
 `File` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses` cannot look at
 what a step made.
+
+## Working on Cidery
+
+Cidery builds and tests itself. `build/` has its pipelines:
+
+```sh
+cidery cli      # makes dist/cidery
+cidery test     # the tests of Cidery, its plugins and its command, on JS and native
+cidery check    # errors and formatting in every Pome here
+```
+
+Without a `cidery` yet, `emela run build/src/test.emel` does the same.
 
 ## Known limits
 

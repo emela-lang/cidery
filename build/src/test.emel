@@ -1,0 +1,34 @@
+# Runs the tests of Cidery, its plugins and its command.
+
+import Cidery.CCompile.{Cc, cc}
+import Cidery.Emela.{Emela, emela_c_tests, emela_js_tests, emela_project}
+import Cidery.Emela.TestReport.{read_tests, show_all_tests}
+import Cidery.Exec.{exec}
+import Cidery.Local.{Local}
+import CideryJs.Host.{Node, run_js}
+
+fn main() {
+  with Local, Emela, Cc, Node {
+    show_all_tests(
+      [
+        (". on js", on_js(".")),
+        (". on native", on_native(".")),
+        ("plugins/js on js", on_js("plugins/js")),
+        ("plugins/js on native", on_native("plugins/js")),
+        ("plugins/protobuf on js", on_js("plugins/protobuf")),
+        ("plugins/protobuf on native", on_native("plugins/protobuf")),
+        ("cli on native", on_native("cli")),
+      ],
+    )
+  }
+}
+
+fn on_js(path: String) {
+  tests = emela_project(path) |> emela_js_tests
+  tests.program |> run_js([]) |> read_tests(tests.plan)
+}
+
+fn on_native(path: String) {
+  tests = emela_project(path) |> emela_c_tests
+  tests.program |> cc |> exec([]) |> read_tests(tests.plan)
+}

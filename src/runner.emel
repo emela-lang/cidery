@@ -96,6 +96,7 @@ pub handler RunOrPlan(planning: Bool): Runner {
       start = clock.now()
       # A tool that fails may leave half a file, which must not look finished.
       forget(step, out)
+      make_parent(step, out)
       Tool.run(step, request) escape {
         StepFailed(step:, message:) -> {
           progress.step(Broken, step, file_name(out), "")
@@ -202,6 +203,17 @@ fn forget(step: String, out: String) -> () fails StepFailed uses { FileSystem } 
   if fs.exists(key_file(out)) {
     fs.remove(key_file(out)) escape {
       _ -> fail StepFailed(step:, message: "cannot remove `#{key_file(out)}`")
+    }
+  }
+}
+
+## The directory that `out` goes to.
+fn make_parent(step: String, out: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  dir = out.split("/").reverse().drop(1).reverse().join("/")
+  if dir != "" {
+    fs.create_directory(dir) escape {
+      _ -> fail StepFailed(step:, message: "cannot make `#{dir}`")
     }
   }
 }

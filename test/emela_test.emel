@@ -5,7 +5,7 @@ import Std.Command.{Output, Signaled}
 import Std.FileSystem.{FileSystem}
 
 import Blush
-import Blush.{Colored}
+import Blush.{Colored, Plain}
 import Progress.{Progress}
 import Runner.{Runner}
 import Testing.{Seen, exited, observe}
@@ -18,6 +18,7 @@ import Emela.{
   TestPlan,
   emela_c,
   emela_check,
+  emela_format_check,
   emela_js,
   emela_js_tests,
   emela_project,
@@ -204,4 +205,33 @@ fn other_paths_are_refused() {
   assert entered("photo.png").contains("`photo.png` is not a project of Emela")
   assert entered("nowhere.emel").contains("is not a project of Emela")
   assert entered("app/src").contains("is not a project of Emela")
+}
+
+@test
+fn a_file_that_is_not_formatted_is_named() {
+  format = |output: Output| {
+    run(output, || {
+      emela_project("app") |> emela_format_check
+      "ok"
+    }).result
+  }
+  assert format(exited(0, "", "")) == "ok"
+  assert format(exited(1, "app/src/main.emel\n", "")) == "emela: not formatted:\napp/src/main.emel"
+  assert format(exited(2, "", "no such file\n")) == "emela: no such file"
+}
+
+@test
+fn several_results_have_one_verdict() {
+  plan = TestPlan(names: ["a"], filtered_out: 0, event_prefix: "@@")
+  result = |outcome: String| {
+    text = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"#{outcome}\",\"message\":\"m\"}\n"
+    read_tests(exited(0, text, ""), plan)
+  }
+  with Plain {
+    good = TestReport.render_all([("x", result("ok")), ("y", result("ok"))])
+    assert good == "ok  x  1 passed\nok  y  1 passed\n\ntests: ok. 2 passed; 0 failed\n"
+    bad = TestReport.render_all([("x", result("ok")), ("y", result("error"))])
+    assert bad.contains("FAILED  y\nrunning 1 test")
+    assert bad.ends_with("tests: FAILED. 1 passed; 1 failed\n")
+  }
 }

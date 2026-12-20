@@ -1,0 +1,30 @@
+import Exec.{exec, install_as}
+import Kinds.{Executable}
+import Testing.{Seen, observe}
+import Workspace.{StepFailed, Workspace}
+
+fn installed(args: List[String]) -> Seen {
+  observe(args, [("./o/main", "")], [], || {
+    ws <- Workspace
+    (|| {
+      program = Executable(file: ws.made("o/main", Some("1"))) |> install_as("dist/tool")
+      _ = exec(program, ["x"])
+      ws.locate(program.file)
+    })() escape { StepFailed(message:, ..) -> message }
+  })
+}
+
+@test
+fn a_program_is_installed_and_runs_from_there() {
+  seen = installed([])
+  assert seen.result == "./dist/tool"
+  assert seen.commands
+    == ["install --version", "install -m 755 ./o/main ./dist/tool", "./dist/tool x"]
+}
+
+@test
+fn a_plan_installs_nothing() {
+  seen = installed(["plan"])
+  assert seen.commands == ["install --version"]
+  assert seen.printed.contains("+ tool")
+}

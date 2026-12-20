@@ -1,4 +1,4 @@
-# The step that runs an executable of this machine. It needs no tool, so it has no role.
+# The steps for an executable of this machine. They need no tool of their own, so they have no role.
 
 import Std.Command
 import Std.Command.{Output}
@@ -17,4 +17,16 @@ pub fn exec(program: Executable, args: List[String]) -> Output
   runner <- Runner
   path = ws.locate(program.file)
   runner.run("run", Command.new(path, args), [file_name(path), ..args].join(" "))
+}
+
+## Puts `program` at `path`, in place of what is there, and gives the one at `path`.
+pub fn install_as(program: Executable, path: String) -> Executable
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  out = ws.locate(ws.file(path))
+  # `install` makes a new file. macOS kills a program whose file was written over.
+  request = Command.new("install", ["-m", "755", ws.locate(program.file), out])
+  Executable(file: runner.make("install", request, [program.file], out))
 }

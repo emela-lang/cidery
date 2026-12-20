@@ -113,6 +113,12 @@ pub fn emela_wasm_tests(project: EmelaProject) -> Tests[WasmComponent]
   emela.wasm_tests(project.file)
 }
 
+## Looks whether `project` is formatted.
+pub fn emela_format_check(project: EmelaProject) -> () fails StepFailed uses { EmelaCompile } {
+  emela <- EmelaCompile
+  emela.check_format(project.file)
+}
+
 ## Formats the Emela in `generated`, so that formatting the project later changes nothing.
 pub fn emela_format(generated: Generated) -> Generated
   fails StepFailed
@@ -176,6 +182,8 @@ pub effect EmelaCompile {
   suspend fn js_tests(source: File) -> Tests[JsModule] fails CompileFailed | StepFailed
   suspend fn c_tests(source: File) -> Tests[CUnit] fails CompileFailed | StepFailed
   suspend fn wasm_tests(source: File) -> Tests[WasmComponent] fails CompileFailed | StepFailed
+  ## Fails with the names of the files that are not formatted.
+  suspend fn check_format(source: File) -> () fails StepFailed
   ## Formats the `.emel` files in place.
   suspend fn format(files: Generated) -> () fails StepFailed
 }
@@ -218,6 +226,19 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
   suspend fn wasm_tests(source, resume) {
     output = emit(self.program, source, "wasm", ["--tests", ..self.args])
     resume(Tests(program: component(output), plan: plan(output)))
+  }
+
+  suspend fn check_format(source, resume) {
+    ws <- Workspace
+    runner <- Runner
+    output = runner.ask("emela", Command.new(self.program, ["fmt", "--check", ws.locate(source)]))
+    if !Command.success(output) {
+      names = output.stdout |> Bytes.decode_utf8 |> Option.or("") |> String.trim
+      if names == "" { Tool.expect("emela", output) }
+      fail StepFailed(step: "emela", message: "not formatted:\n#{names}")
+    }
+    runner.did("emela", "formatted", "")
+    resume(())
   }
 
   suspend fn format(files, resume) {
