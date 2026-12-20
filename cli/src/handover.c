@@ -23,6 +23,24 @@ void cidery_exec_argument(const char *argument) {
   push(copy);
 }
 
+/* Sets an environment variable of this process, and so of the program it becomes. */
+void cidery_set_variable(const char *name, const char *value) {
+  if (setenv(name, value, 1) != 0) abort();
+}
+
+/* The absolute path of the working directory (`malloc`ed), or "" if there is none. */
+char *cidery_working_directory(void) {
+  size_t size = 256;
+  for (;;) {
+    char *path = malloc(size);
+    if (path == NULL) abort();
+    if (getcwd(path, size) != NULL) return path;
+    free(path);
+    if (errno != ERANGE) return strdup("");
+    size *= 2;
+  }
+}
+
 /* Replaces this process by `program`. Returns only if it cannot, with the reason (`malloc`ed). */
 char *cidery_exec(const char *program) {
   push(NULL);

@@ -8,7 +8,11 @@ import Workspace.{StepFailed}
 ## Runs `request` as the step `step`, and fails with what the tool wrote when it does not exit with
 ## code 0.
 pub fn run(step: String, request: Request) -> () fails StepFailed uses { Command } {
-  output = output(step, request)
+  expect(step, output(step, request))
+}
+
+## Fails with what the tool wrote when it did not exit with code 0.
+pub fn expect(step: String, output: Output) -> () fails StepFailed {
   if !Command.success(output) {
     fail StepFailed(step:, message: written(output))
   }

@@ -130,7 +130,8 @@ The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS
 
 ## The command `cidery`
 
-`cli/` is a command that saves typing. It needs `emela` and `cc` on your PATH:
+`cli/` is a command that saves typing. It needs `emela` and `cc` on your PATH, and `curl`,
+`tar` and `unzip` to install tools:
 
 ```sh
 cd cli
@@ -154,11 +155,42 @@ cidery native
 | `cidery <name> [arguments]` | Runs one. `cidery run <name>` is for a pipeline that is called `plan` or `init` |
 | `cidery plan <name>` | Shows what it would do |
 | `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
+| `cidery install [tool ...]` | Gets the tools of the project, after adding the named ones. See below |
 
 It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
 Cidery or of a plugin, its `Pome.toml` or its `Pome.lock` has changed. Otherwise the executable starts
 without the compiler. Headers of the C files and a newer `emela` are not looked at: delete `.cidery`
 after those.
+
+### Tools of the project
+
+`build/tools.toml` has the tools of the pipelines, at exact versions:
+
+```toml
+rolldown = "1.5.1"
+wasmtime = "51.0.2"
+"npm:typescript" = "5.9.3"
+```
+
+```sh
+cidery install                       # gets them
+cidery install rolldown bun@1.5.0    # adds tools first. Without a version it is the latest one
+```
+
+Pipelines that `cidery` starts find these before the ones on your PATH. If `tools.toml` has changed
+since the last `cidery install`, they do not start.
+
+| Tool | From |
+|---|---|
+| `wasmtime`, `bun`, `deno` | Their releases on GitHub |
+| `node`, with `npm` | nodejs.org. Needs a version |
+| `rolldown`, `esbuild`, `webpack`, `webpack-cli`, `npm:<package>` | npm, which has to be there: install `node` as well, or have it on your PATH |
+
+Commit `tools.lock` and `tools.npm.json`, which are written next to `tools.toml`. The first has the
+checksum that the makers of a tool publish, for macOS and Linux on arm64 and x64, and an archive with
+another one is not unpacked. The second is the lockfile of npm. Scripts of npm packages are not run.
+
+`emela`, `cc` and `moon` are not among the tools yet. The archives are kept in `~/.cache/cidery`.
 
 ## Plan
 

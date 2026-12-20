@@ -2,8 +2,11 @@
 # the exit code for itself, as if it had been started by hand.
 
 pub effect Handover {
-  ## Replaces this process by the program at `path`. Returns only if it cannot, with the reason.
-  fn become(path: String, args: List[String]) -> String
+  ## Replaces this process by the program at `path`, with the environment variables `env` added.
+  ## Returns only if it cannot, with the reason.
+  fn become(path: String, args: List[String], env: List[(String, String)]) -> String
+  ## The absolute path of the working directory.
+  fn working_directory() -> String
 }
 
 @external(c, "./handover.c", "cidery_exec_argument")
@@ -12,9 +15,18 @@ fn add_argument(argument: String) -> () uses { ProcessHost }
 @external(c, "./handover.c", "cidery_exec")
 fn exec(program: String) -> String uses { ProcessHost }
 
+@external(c, "./handover.c", "cidery_set_variable")
+fn set_variable(name: String, value: String) -> () uses { ProcessHost }
+
+@external(c, "./handover.c", "cidery_working_directory")
+fn current_directory() -> String uses { ProcessHost }
+
 pub handler Exec: Handover {
-  fn become(path, args) {
+  fn become(path, args, env) {
+    env.each(|(name, value)| set_variable(name, value))
     [path, ..args].each(add_argument)
     exec(path)
   }
+
+  fn working_directory() { current_directory() }
 }
