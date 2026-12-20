@@ -1,0 +1,53 @@
+# Puts ES modules of different compilers together: a module of one imports the module of another by
+# a name.
+
+import Std.FileSystem.{FileSystem}
+import Std.Path
+
+import Cidery.Progress.{file_name}
+import Cidery.Runner.{Runner}
+import Cidery.Workspace
+import Cidery.Workspace.{Artifact, StepFailed, Workspace}
+
+## `entry`, in which `import { f } from "name"` finds the exports of `module`. Emela imports it with
+## `@external(js, "name", "f")`.
+##
+## It makes a package next to `entry`, which every bundler and JS host finds.
+pub fn with_module(entry: Artifact, name: String, module: Artifact) -> Artifact
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  runner <- Runner
+  path = ws.locate(module)
+  dir = Path.join(Path.join(directory(ws.locate(entry)), "node_modules"), name)
+  (|| {
+    fs.create_directory(dir)
+    fs.write_text(Path.join(dir, "package.json"), "{\"type\":\"module\",\"main\":\"./index.js\"}\n")
+    fs.write_text(Path.join(dir, "index.js"), "export * from \"#{from(dir, path)}\";\n")
+  })() escape { _ -> fail StepFailed(step: "with_module", message: "cannot write in `#{dir}`") }
+  runner.did("with_module", name, file_name(path))
+  Workspace.provided(entry, name, module)
+}
+
+fn directory(path: String) -> String {
+  path.split("/").reverse().drop(1).reverse().join("/")
+}
+
+## `path` as it is written in a file of `dir`. Both are relative to the working directory, or `path`
+## is absolute.
+fn from(dir: String, path: String) -> String {
+  if path.starts_with("/") {
+    path
+  } else {
+    parts = path.split("/").filter(|part| part != ".")
+    ups = dir.split("/").filter(|part| part != "." && part != "").map(|_| "..")
+    ups.append(parts).join("/")
+  }
+}
+
+@test
+fn a_path_is_written_from_the_directory() {
+  assert from("./a/node_modules/m", "./b/m.js") == "../../../b/m.js"
+  assert from("./a", "/b/m.js") == "/b/m.js"
+}

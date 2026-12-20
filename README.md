@@ -43,11 +43,12 @@ These come with Cidery, as modules:
 | `Cidery.CCompile` | `Cc` | `cc` | `cc` |
 | `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
 
-The others are Pomes of their own, in the `Pome.toml` of your pipelines next to Cidery:
+The others are Pomes of their own, in this repository or elsewhere, and go in the `Pome.toml` of your
+pipelines next to Cidery:
 
 | Pome | Module | `with` | Steps |
 |---|---|---|---|
-| [cidery-js](https://github.com/emela-lang/cidery-js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
+| [`plugins/js`](plugins/js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
 | | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
 | | `CideryJs.Modules` | | `with_module` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_js` |
@@ -58,7 +59,7 @@ Each has a handler for other options, such as `RolldownCli(program:, minify:, ar
 There are two kinds:
 
 - A plugin that fills a **role** brings a handler. The role is an effect with its step, such as
-  `Bundler` (`bundle`) and `JsHost` (`run_js`) of cidery-js, and `CCompile` (`cc`) and `WasmHost`
+  `Bundler` (`bundle`) and `JsHost` (`run_js`) of CideryJs, and `CCompile` (`cc`) and `WasmHost`
   (`run_wasm`) of Cidery. Plugins for the same role replace each other, and a pipeline uses one
 - A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
   the same pipeline
@@ -94,7 +95,7 @@ my-app/
     src/bundle.emel
 ```
 
-Until there is a release, `[replace]` in `build/Pome.toml` points to clones of this repository, of cidery-js and of [Blush](https://github.com/emela-lang/blush), which styles
+Until there is a release, `[replace]` in `build/Pome.toml` points to clones of this repository and of [Blush](https://github.com/emela-lang/blush), which styles
 the output. `[external]` allows Cidery to ask whether the output is a terminal:
 
 ```toml
@@ -105,12 +106,12 @@ emela = "0.29.2"
 
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
-"github.com/emela-lang/cidery-js" = "v0.1.0"
+"github.com/emela-lang/cidery/plugins/js" = "v0.1.0"
 
 [replace]
 "github.com/emela-lang/blush" = { path = "../../blush" }
 "github.com/emela-lang/cidery" = { path = "../../cidery" }
-"github.com/emela-lang/cidery-js" = { path = "../../cidery-js" }
+"github.com/emela-lang/cidery/plugins/js" = { path = "../../cidery/plugins/js" }
 
 [external]
 allow = ["github.com/emela-lang/cidery"]
@@ -184,7 +185,7 @@ wrote; a change of the source that does not change the output, such as a comment
 
 A plugin is a Pome, in any repository. By convention its name is `cidery-<tool>`, which makes the
 import `Cidery<Tool>`. [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) adds a language in one
-file, and `src/host.emel` of cidery-js has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
+file, and `plugins/js/src/host.emel` has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
 handler that runs the tool, and a layer with the usual options.
 
 The handler does not start the tool itself. It asks `Runner`, which plans, caches, shows the step and

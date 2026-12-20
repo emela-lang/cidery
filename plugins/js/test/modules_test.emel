@@ -1,0 +1,45 @@
+# A module of one compiler in the modules of another.
+
+import Std.FileSystem.{FileSystem}
+
+import Modules.{with_module}
+import Cidery.Testing.{observe}
+import Cidery.Workspace.{StepFailed, Workspace}
+
+@test
+fn a_module_is_found_by_its_name() {
+  seen = observe([], [("./a/main.mjs", ""), ("./b/m.js", "")], [], || {
+    ws <- Workspace
+    fs <- FileSystem
+    (|| {
+      _ = with_module(
+        ws.made("a/main.mjs", Some("1"), ["m"]),
+        "m",
+        ws.made("b/m.js", Some("2"), []),
+      )
+      fs.read_text("./a/node_modules/m/index.js")
+    })() escape { _ -> "failed" }
+  })
+  assert seen.result == "export * from \"../../../b/m.js\";\n"
+}
+
+## The identity of `a`, which needs `needs`, with the module `m` of identity `id`.
+fn identity(needs: List[String], id: Option[String]) -> String {
+  observe([], [("./a/main.mjs", "")], [], || {
+    ws <- Workspace
+    (|| {
+      ws.identity(
+        with_module(ws.made("a/main.mjs", Some("1"), needs), "m", ws.made("m.js", id, [])),
+      ).or("none")
+    })() escape { StepFailed(message:, ..) -> message }
+  }).result
+}
+
+@test
+fn what_it_is_made_of_is_known_when_nothing_is_missing() {
+  assert identity(["m"], Some("2")) != "none"
+  assert identity(["m"], Some("2")) == identity(["m"], Some("2"))
+  assert identity(["m"], Some("2")) != identity(["m"], Some("3"))
+  assert identity(["m", "other"], Some("2")) == "none"
+  assert identity(["m"], None) == "none"
+}

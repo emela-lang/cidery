@@ -1,0 +1,126 @@
+# The role of a bundler, which makes one JS file out of a module and what it imports, and the bundlers
+# that fill it.
+#
+# The step has only what every bundler agrees on. What belongs to one bundler is an argument of its
+# handler, so a pipeline does not change when the bundler does.
+
+import Std.Command
+import Std.Path
+
+import Cidery.Runner.{Runner}
+import Cidery.Workspace.{Artifact, StepFailed, Workspace}
+
+## Bundles `entry` and the modules it imports into one ES module.
+pub fn bundle(entry: Artifact) -> Artifact fails StepFailed uses { Bundler } {
+  bundler <- Bundler
+  bundler.bundle(entry)
+}
+
+pub effect Bundler {
+  ## Bundles `entry`, an ES module, and the modules it imports into one ES module for a JS host. The
+  ## modules of the host (`node:fs`) stay imports, and a package is found in `node_modules`.
+  suspend fn bundle(entry: Artifact) -> Artifact fails StepFailed
+}
+
+# ---- Bundlers from PATH, which minify ----
+
+pub layer Rolldown { RolldownCli(program: "rolldown", minify: True, args: []) }
+
+pub layer Esbuild { EsbuildCli(program: "esbuild", minify: True, args: []) }
+
+pub layer BunBuild { BunBuildCli(program: "bun", minify: True, args: []) }
+
+pub layer Webpack { WebpackCli(program: "webpack", minify: True, args: []) }
+
+# ---- With other options: `args` are added at the end of the command line ----
+
+pub handler RolldownCli(program: String, minify: Bool, args: List[String]): Bundler {
+  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+
+  suspend fn bundle(entry, resume) {
+    flags = ["--platform", "node", "--format", "esm", ..flag(self.minify, "--minify")]
+    resume(
+      bundle_with("rolldown", self.program, entry, |path, out| {
+        List.flatten([[path, "--file", out], flags, self.args])
+      }),
+    )
+  }
+}
+
+pub handler EsbuildCli(program: String, minify: Bool, args: List[String]): Bundler {
+  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+
+  suspend fn bundle(entry, resume) {
+    flags = [
+      "--platform=node",
+      "--format=esm",
+      "--log-level=warning",
+      ..flag(self.minify, "--minify"),
+    ]
+    resume(
+      bundle_with("esbuild", self.program, entry, |path, out| {
+        List.flatten([[path, "--bundle", "--outfile=#{out}"], flags, self.args])
+      }),
+    )
+  }
+}
+
+pub handler BunBuildCli(program: String, minify: Bool, args: List[String]): Bundler {
+  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+
+  suspend fn bundle(entry, resume) {
+    flags = ["--target=node", "--format=esm", ..flag(self.minify, "--minify")]
+    resume(
+      bundle_with("bun", self.program, entry, |path, out| {
+        List.flatten([["build", path, "--outfile=#{out}"], flags, self.args])
+      }),
+    )
+  }
+}
+
+## webpack with webpack-cli. A `webpack.config.js` in the working directory is read as well, and is
+## not among what a change is looked for in.
+pub handler WebpackCli(program: String, minify: Bool, args: List[String]): Bundler {
+  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+
+  suspend fn bundle(entry, resume) {
+    format = ["--target", "node22", "--output-module", "--output-library-type", "module"]
+    mode = ["--mode", "production", ..flag(!self.minify, "--no-optimization-minimize")]
+    resume(
+      bundle_with("webpack", self.program, entry, |path, out| {
+        (dir, file) = split_path(out)
+        place = ["build", "--entry", path, "--output-path", dir, "--output-filename", file]
+        List.flatten([place, format, mode, self.args])
+      }),
+    )
+  }
+}
+
+# ---- For the handler of another bundler ----
+
+## Runs `program` with the arguments that `args` makes of the path of `entry` and the one of the file
+## to write.
+pub fn bundle_with(
+  step: String,
+  program: String,
+  entry: Artifact,
+  args: fn(String, String) -> List[String],
+) -> Artifact fails StepFailed uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  path = ws.locate(entry)
+  out = Path.join(ws.output(step, [program, ..args(path, "bundle.mjs")]), "bundle.mjs")
+  runner.make(step, Command.new(program, args(path, out)), [entry], out)
+}
+
+fn flag(on: Bool, name: String) -> List[String] {
+  if on { [name] } else { [] }
+}
+
+## The directory and the name of the file at `path`.
+fn split_path(path: String) -> (String, String) {
+  path.split("/").reverse() match {
+    [file, ..dir] where dir.length() > 0 -> (dir.reverse().join("/"), file)
+    _                                    -> (".", path)
+  }
+}

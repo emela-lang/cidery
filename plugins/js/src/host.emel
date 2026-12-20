@@ -1,0 +1,41 @@
+# The role of a JS host, which runs an ES module, and the hosts that fill it.
+
+import Std.Command
+import Std.Command.{Output}
+
+import Cidery.Progress.{file_name}
+import Cidery.Runner.{Runner}
+import Cidery.Workspace.{Artifact, StepFailed, Workspace}
+
+## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
+## the step: the code is in the Output. Its standard input is empty.
+pub fn run_js(entry: Artifact, args: List[String]) -> Output fails StepFailed uses { JsHost } {
+  host <- JsHost
+  host.run(entry, args)
+}
+
+pub effect JsHost {
+  suspend fn run(entry: Artifact, args: List[String]) -> Output fails StepFailed
+}
+
+## `node` from PATH.
+pub layer Node { HostCli(program: "node", flags: []) }
+
+## `bun` from PATH.
+pub layer Bun { HostCli(program: "bun", flags: []) }
+
+## `deno` from PATH. It allows the program everything, as the other hosts do.
+pub layer Deno { HostCli(program: "deno", flags: ["run", "-A"]) }
+
+## Runs `program` with `flags`, the path of the module and the arguments.
+pub handler HostCli(program: String, flags: List[String]): JsHost {
+  init(program: String, flags: List[String]) { Self(program:, flags:) }
+
+  suspend fn run(entry, args, resume) {
+    ws <- Workspace
+    runner <- Runner
+    path = ws.locate(entry)
+    request = Command.new(self.program, List.flatten([self.flags, [path], args]))
+    resume(runner.run("run", request, [self.program, file_name(path), ..args].join(" ")))
+  }
+}
