@@ -6,14 +6,13 @@ A pipeline is a file: a program whose `main` is a chain of steps. The steps come
 the `with` names the ones to use.
 
 ```emela
-import Cidery.Emela.{Emela, emela_js}
+import Cidery.Emela.{Emela, emela_js, emela_project}
 import Cidery.Local.{Local}
 import Cidery.Report.{show_path}
-import Cidery.Source.{source}
 import CideryJs.Bundler.{Rolldown, bundle}
 
 fn main() {
-  with Local, Emela, Rolldown { source("app") |> emela_js |> bundle |> show_path }
+  with Local, Emela, Rolldown { emela_project("app") |> emela_js |> bundle |> show_path }
 }
 ```
 
@@ -25,12 +24,15 @@ MoonBit, and makes one file of both:
 
 ```emela
 with Local, Emela, MoonBit, Rolldown, Node {
-  greet = source("greet") |> moonbit_js
-  source("app") |> emela_js |> with_module("greet", greet) |> bundle |> run_js([]) |> show
+  greet = moonbit_module("greet") |> moonbit_js
+  emela_project("app") |> emela_js |> with_module("greet", greet) |> bundle |> run_js([]) |> show
 }
 ```
 
-A step takes what the one before it gives, so `emela_js |> cc` is a type error. `examples/pipelines`
+A step takes the kind of thing that the one before it gives: `emela_project` makes an `EmelaProject`,
+`emela_js` a `JsModule`, and `cc` an `Executable`. So steps in the wrong order, such as
+`emela_js |> exec`, are a type error. `emela_project` looks for a Pome.toml or an `.emel` file, and
+refuses another path before a tool starts. `examples/pipelines`
 has a file for each target, for another bundler and for tests.
 
 ## Plugins
@@ -39,7 +41,7 @@ These come with Cidery, as modules:
 
 | Module | `with` | Steps | Needs on PATH |
 |---|---|---|---|
-| `Cidery.Emela` | `Emela` | `emela_check`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests` of `Cidery.Emela.TestReport` | `emela` |
+| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests` of `Cidery.Emela.TestReport` | `emela` |
 | `Cidery.CCompile` | `Cc` | `cc` | `cc` |
 | `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
 
@@ -50,8 +52,8 @@ pipelines next to Cidery:
 |---|---|---|---|
 | [`plugins/js`](plugins/js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
 | | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
-| | `CideryJs.Modules` | | `with_module` |
-| [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_js` |
+| | `CideryJs.Modules` | | `js_file`, `with_module` |
+| [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
 Each has a handler for other options, such as `RolldownCli(program:, minify:, args:)` in place of
 `Rolldown`. `Emela` has no privilege: it uses the rest of Cidery as a plugin in another Pome does.
@@ -64,7 +66,7 @@ There are two kinds:
 - A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
   the same pipeline
 
-Cidery has the steps that need no tool: `source`, `exec`, `show`, `show_path`.
+Cidery has the steps that need no tool: `exec`, `show`, `show_path`.
 
 ## Start
 
@@ -117,7 +119,7 @@ emela = "0.29.2"
 allow = ["github.com/emela-lang/cidery"]
 ```
 
-`build/src/bundle.emel` is the file at the top of this page, with `source(".")`. Paths are relative
+`build/src/bundle.emel` is the file at the top of this page, with `emela_project(".")`. Paths are relative
 to the directory you are in, so run it from `my-app`:
 
 ```sh
@@ -240,7 +242,7 @@ wrote; a change of the source that does not change the output, such as a comment
 - A program of Emela with host files of its own (`@external` with a file) has no digest, because they
   may read any file. Its later steps always run
 - So they do after a program that imports a package, until `with_module` provides it, and after a
-  `source` that is not compiled
+  `js_file`
 - The files that the arguments of a handler name (`--config`), the system headers and the libraries
   are not looked at, and neither is a change made by hand in `.cidery`. Delete `.cidery` to make
   everything again
@@ -257,20 +259,25 @@ turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
-| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the artifacts that it reads |
+| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads |
 | `build(step, request)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
-| `compiled(step, artifact, about)` | Shows what the compiler made |
+| `compiled(step, file, about)` | Shows what the compiler made |
 | `run(step, request, what)` | A program that runs for its output |
 
-`Workspace` opens artifacts (`locate`) and gives a directory for the output (`output`). A compiler
-returns `ws.made(path, id, needs)`, where `id` tells what is in the output, or `text_artifact(step,
-path)`, which makes it from the contents. The steps after it are cached by `id`.
+`Workspace` opens a `File` (`locate`) and gives a directory for the output (`output`). What goes from
+one step to the next is a type with a `File` in it, such as `JsModule(file:, needs:)`, `Executable` or
+`WasmComponent` of `Cidery.Kinds`. A compiler returns one with `ws.made(path, id)`, where `id` tells
+what is in the output, or `text_file(step, path)`, which makes it from the contents. The steps after
+it are cached by `id`. `needs` are the packages that a JS module imports.
+
+For a kind of its own, such as a project of its language, a plugin has an `opaque` type with an `impl`
+of `Artifact`, and a step that looks at the path and makes one. Nobody else can.
 
 `Cidery.Testing` has `observe`, which runs a pipeline without starting a program and gives the command
 lines. See `test/cc_test.emel`.
 
-`Artifact` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses` cannot
-look at what a step made.
+`File` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses` cannot look at
+what a step made.
 
 ## Known limits
 

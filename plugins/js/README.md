@@ -4,19 +4,22 @@ The tools of JS in pipelines of [Cidery](../..): bundlers, hosts, and
 modules of several compilers in one program.
 
 ```emela
-import Cidery.Emela.{Emela, emela_js}
+import Cidery.Emela.{Emela, emela_js, emela_project}
 import Cidery.Local.{Local}
 import Cidery.Report.{show}
-import Cidery.Source.{source}
 import CideryJs.Bundler.{Rolldown, bundle}
 import CideryJs.Host.{Node, run_js}
 
 fn main() {
   with Local, Emela, Rolldown, Node {
-    source("app") |> emela_js |> bundle |> run_js([]) |> show
+    emela_project("app") |> emela_js |> bundle |> run_js([]) |> show
   }
 }
 ```
+
+## Files
+
+`js_file("src/index.js")` starts a pipeline with an ES module that is there.
 
 ## Bundlers
 
@@ -43,7 +46,7 @@ reports success.
 `with_module` of `CideryJs.Modules` gives a module to another one under the name of a package:
 
 ```emela
-source("app") |> emela_js |> with_module("greet", greet) |> bundle |> show_path
+emela_project("app") |> emela_js |> with_module("greet", greet) |> bundle |> show_path
 ```
 
 The program finds the exports of `greet` with `import { f } from "greet"`, which in Emela is

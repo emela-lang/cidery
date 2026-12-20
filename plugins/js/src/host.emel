@@ -3,19 +3,20 @@
 import Std.Command
 import Std.Command.{Output}
 
+import Cidery.Kinds.{JsModule}
 import Cidery.Progress.{file_name}
 import Cidery.Runner.{Runner}
-import Cidery.Workspace.{Artifact, StepFailed, Workspace}
+import Cidery.Workspace.{StepFailed, Workspace}
 
 ## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
 ## the step: the code is in the Output. Its standard input is empty.
-pub fn run_js(entry: Artifact, args: List[String]) -> Output fails StepFailed uses { JsHost } {
+pub fn run_js(entry: JsModule, args: List[String]) -> Output fails StepFailed uses { JsHost } {
   host <- JsHost
   host.run(entry, args)
 }
 
 pub effect JsHost {
-  suspend fn run(entry: Artifact, args: List[String]) -> Output fails StepFailed
+  suspend fn run(entry: JsModule, args: List[String]) -> Output fails StepFailed
 }
 
 ## `node` from PATH.
@@ -34,7 +35,7 @@ pub handler HostCli(program: String, flags: List[String]): JsHost {
   suspend fn run(entry, args, resume) {
     ws <- Workspace
     runner <- Runner
-    path = ws.locate(entry)
+    path = ws.locate(entry.file)
     request = Command.new(self.program, List.flatten([self.flags, [path], args]))
     resume(runner.run("run", request, [self.program, file_name(path), ..args].join(" ")))
   }

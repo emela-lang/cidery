@@ -7,11 +7,12 @@
 import Std.Command
 import Std.Path
 
+import Cidery.Kinds.{Artifact, JsModule}
 import Cidery.Runner.{Runner}
-import Cidery.Workspace.{Artifact, StepFailed, Workspace}
+import Cidery.Workspace.{StepFailed, Workspace}
 
 ## Bundles `entry` and the modules it imports into one ES module.
-pub fn bundle(entry: Artifact) -> Artifact fails StepFailed uses { Bundler } {
+pub fn bundle(entry: JsModule) -> JsModule fails StepFailed uses { Bundler } {
   bundler <- Bundler
   bundler.bundle(entry)
 }
@@ -19,7 +20,7 @@ pub fn bundle(entry: Artifact) -> Artifact fails StepFailed uses { Bundler } {
 pub effect Bundler {
   ## Bundles `entry`, an ES module, and the modules it imports into one ES module for a JS host. The
   ## modules of the host (`node:fs`) stay imports, and a package is found in `node_modules`.
-  suspend fn bundle(entry: Artifact) -> Artifact fails StepFailed
+  suspend fn bundle(entry: JsModule) -> JsModule fails StepFailed
 }
 
 # ---- Bundlers from PATH, which minify ----
@@ -103,14 +104,15 @@ pub handler WebpackCli(program: String, minify: Bool, args: List[String]): Bundl
 pub fn bundle_with(
   step: String,
   program: String,
-  entry: Artifact,
+  entry: JsModule,
   args: fn(String, String) -> List[String],
-) -> Artifact fails StepFailed uses { Runner, Workspace } {
+) -> JsModule fails StepFailed uses { Runner, Workspace } {
   ws <- Workspace
   runner <- Runner
-  path = ws.locate(entry)
+  path = ws.locate(entry.file)
   out = Path.join(ws.output(step, [program, ..args(path, "bundle.mjs")]), "bundle.mjs")
-  runner.make(step, Command.new(program, args(path, out)), [entry], out)
+  file = runner.make(step, Command.new(program, args(path, out)), [Artifact.file(entry)], out)
+  JsModule(file:, needs: [])
 }
 
 fn flag(on: Bool, name: String) -> List[String] {

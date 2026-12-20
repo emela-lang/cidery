@@ -7,14 +7,14 @@ fn it_is_started_with_the_unit() {
   seen = observe([], [("./o/main.c", "")], [], || {
     ws <- Workspace
     unit = CUnit(
-      dir: ws.artifact("o"),
+      dir: ws.file("o"),
       flags: ["-O2"],
       sources: ["main.c"],
       libs: ["-lm"],
       executable: "main",
     )
     with CcCli(program: "cc", args: ["-g"]) {
-      (|| ws.locate(cc(unit)))() escape { StepFailed(message:, ..) -> message }
+      (|| ws.locate(cc(unit).file))() escape { StepFailed(message:, ..) -> message }
     }
   })
   assert seen.result == "./o/main"

@@ -1,33 +1,55 @@
-# Puts ES modules of different compilers together: a module of one imports the module of another by
-# a name.
+# ES modules: the ones that are there, and those of different compilers put together, where one
+# imports another by a name.
 
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
+import Cidery.Kinds.{JsModule, provide}
 import Cidery.Progress.{file_name}
 import Cidery.Runner.{Runner}
-import Cidery.Workspace
-import Cidery.Workspace.{Artifact, StepFailed, Workspace}
+import Cidery.Workspace.{StepFailed, Workspace}
+
+## Where a pipeline starts with JS that is there: the ES module at `path`. What it imports is not
+## looked at, so the steps after it always run.
+pub fn js_file(path: String) -> JsModule
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  fs <- FileSystem
+  runner <- Runner
+  ws <- Workspace
+  runner.start(path)
+  file = ws.file(path)
+  found = ws.locate(file)
+  if ![".js", ".mjs"].any(|end| found.ends_with(end)) || !fs.exists(found) {
+    fail StepFailed(step: "js", message: "`#{path}` is not a JS module: give a .js or .mjs file")
+  }
+  JsModule(file:, needs: [])
+}
 
 ## `entry`, in which `import { f } from "name"` finds the exports of `module`. Emela imports it with
 ## `@external(js, "name", "f")`.
 ##
 ## It makes a package next to `entry`, which every bundler and JS host finds.
-pub fn with_module(entry: Artifact, name: String, module: Artifact) -> Artifact
+pub fn with_module(entry: JsModule, name: String, module: JsModule) -> JsModule
   fails StepFailed
   uses { FileSystem, Runner, Workspace } {
   ws <- Workspace
   fs <- FileSystem
   runner <- Runner
-  path = ws.locate(module)
-  dir = Path.join(Path.join(directory(ws.locate(entry)), "node_modules"), name)
+
+  path = ws.locate(module.file)
+  dir = ws.locate(entry.file) |> directory |> Path.join("node_modules") |> Path.join(name)
+
   (|| {
     fs.create_directory(dir)
     fs.write_text(Path.join(dir, "package.json"), "{\"type\":\"module\",\"main\":\"./index.js\"}\n")
     fs.write_text(Path.join(dir, "index.js"), "export * from \"#{from(dir, path)}\";\n")
-  })() escape { _ -> fail StepFailed(step: "with_module", message: "cannot write in `#{dir}`") }
+  })() escape {
+    _ -> fail StepFailed(step: "with_module", message: "cannot write in `#{dir}`")
+  }
+
   runner.did("with_module", name, file_name(path))
-  Workspace.provided(entry, name, module)
+  provide(entry, name, module)
 }
 
 fn directory(path: String) -> String {

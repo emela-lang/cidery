@@ -64,7 +64,7 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     ws <- Workspace
     runner <- Runner
     request = Command.new("tool", [arg, "./o/x"])
-    (|| { _ = runner.make("tool", request, [ws.made("in", id, [])], "./o/x") })() escape {
+    (|| { _ = runner.make("tool", request, [ws.made("in", id)], "./o/x") })() escape {
       StepFailed(..) -> ()
     }
   }

@@ -16,14 +16,14 @@ import Progress
 import Progress.{Broken, Create, Done, Kept, Last, Progress, Replace, Started, file_name}
 import Tool
 import Workspace
-import Workspace.{Artifact, StepFailed, Workspace}
+import Workspace.{File, StepFailed, Workspace}
 
 pub effect Runner {
   ## A pipeline starts with `path`.
   fn start(path: String) -> ()
   ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
   ## `inputs` or in `request`.
-  suspend fn make(step: String, request: Request, inputs: List[Artifact], out: String) -> Artifact
+  suspend fn make(step: String, request: Request, inputs: List[File], out: String) -> File
     fails StepFailed
   ## Runs `request`, in a plan as well. For a compiler, which finds out by itself what has changed,
   ## and whose output the next steps need. Follow it with `compiled`.
@@ -33,8 +33,8 @@ pub effect Runner {
   suspend fn ask(step: String, request: Request) -> Output fails StepFailed
   ## Runs `request` for what it writes to its standard streams. `what` is a short form of it.
   suspend fn run(step: String, request: Request, what: String) -> Output fails StepFailed
-  ## The compiler has made `artifact`, in a plan as well. `about` describes it.
-  suspend fn compiled(step: String, artifact: Artifact, about: String) -> () fails StepFailed
+  ## The compiler has made `file`, in a plan as well. `about` describes it.
+  suspend fn compiled(step: String, file: File, about: String) -> () fails StepFailed
   ## The step has done `what` without a program of its own, in a plan as well.
   fn did(step: String, what: String, about: String) -> ()
   ## The end of a pipeline. `show` shows the result, and `about` stands for it in a plan.
@@ -65,7 +65,7 @@ pub handler RunOrPlan(planning: Bool): Runner {
 
   suspend fn make(step, request, inputs, out, resume) {
     ws <- Workspace
-    ids = inputs.filter_map(|input| ws.identity(input))
+    ids = inputs.filter_map(|input| Workspace.own_id(input))
     key = if ids.length() == inputs.length() {
       Some("#{ids}\n#{request}\n#{version(step, request)}")
     } else {
@@ -96,7 +96,7 @@ pub handler RunOrPlan(planning: Bool): Runner {
       remember(step, out, key)
       progress.step(Done, step, file_name(out), time(Instant.since(clock.now(), start)))
     }
-    resume(ws.made(out, key.map(|key| Workspace.digest([key])), []))
+    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
   }
 
   suspend fn build(step, request, resume) {
@@ -125,10 +125,10 @@ pub handler RunOrPlan(planning: Bool): Runner {
     }
   }
 
-  suspend fn compiled(step, artifact, about, resume) {
+  suspend fn compiled(step, file, about, resume) {
     ws <- Workspace
-    out = ws.locate(artifact)
-    key = Workspace.own_id(artifact)
+    out = ws.locate(file)
+    key = Workspace.own_id(file)
     if self.planning {
       show(step, change(out, key), out, about)
     } else {

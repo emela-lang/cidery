@@ -3,6 +3,7 @@ import Std.Process.{Stderr}
 
 import Cidery.CCompile.{CCompile, CUnit, Cc}
 import Cidery.Emela.{Checked, CompileFailed, EmelaCompile, Tests}
+import Cidery.Kinds.{JsModule, WasmComponent}
 import Cidery.Runner.{Runner}
 import Cidery.Testing.{observe}
 import Cidery.Workspace.{StepFailed, Workspace}
@@ -60,7 +61,7 @@ fn a_project_of_pipelines_is_found_from_inside() {
 handler Fake: EmelaCompile {
   suspend fn check(_source, resume) {
     ws <- Workspace
-    sources = ["build/src/a.emel", "lib.emel"].map(|file| ws.artifact(file))
+    sources = ["build/src/a.emel", "lib.emel"].map(|file| ws.file(file))
     resume(Checked(sources:, warnings: []))
   }
 
@@ -68,7 +69,7 @@ handler Fake: EmelaCompile {
     ws <- Workspace
     resume(
       CUnit(
-        dir: ws.artifact("out"),
+        dir: ws.file("out"),
         flags: [],
         sources: ["main.c", "/host.c"],
         libs: [],
@@ -77,9 +78,9 @@ handler Fake: EmelaCompile {
     )
   }
 
-  suspend fn js(source, resume) { resume(source) }
+  suspend fn js(source, resume) { resume(JsModule(file: source, needs: [])) }
 
-  suspend fn wasm(source, resume) { resume(source) }
+  suspend fn wasm(source, resume) { resume(WasmComponent(file: source)) }
 
   suspend fn js_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
 

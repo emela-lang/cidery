@@ -4,14 +4,15 @@ import Std.Bytes.{Bytes}
 import Std.Command.{Exited, Output, Signaled}
 import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 
+import Kinds.{Artifact}
 import Runner.{Runner}
-import Workspace.{Artifact, Workspace}
+import Workspace.{Workspace}
 
 ## Prints the path of `artifact`.
-pub fn show_path(artifact: Artifact) -> ExitCode uses { Runner, Workspace } {
+pub fn show_path[A: Artifact](artifact: A) -> ExitCode uses { Runner, Workspace } {
   ws <- Workspace
   runner <- Runner
-  path = ws.locate(artifact)
+  path = ws.locate(Artifact.file(artifact))
   runner.last("show_path", "prints the path of the result", || {
     out <- Stdout
     out.print_line(path)

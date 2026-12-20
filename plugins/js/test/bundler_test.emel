@@ -1,21 +1,22 @@
 import Std.Command.{Output}
+import Std.FileSystem.{FileSystem}
 
 import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundle}
 import Cidery.Runner.{Runner}
-import Cidery.Source.{source}
+import Modules.{js_file}
 import Cidery.Testing.{Seen, exited, observe}
 import Cidery.Workspace.{StepFailed, Workspace}
 
-fn outcome() -> String uses { Bundler, Runner, Workspace } {
+fn outcome() -> String uses { Bundler, FileSystem, Runner, Workspace } {
   ws <- Workspace
-  (|| ws.locate(source("in/main.mjs") |> bundle))() escape {
+  (|| ws.locate((js_file("in/main.mjs") |> bundle).file))() escape {
     StepFailed(step:, message:) -> "#{step}: #{message}"
   }
 }
 
 @test
 fn rolldown_is_started_with_its_arguments() {
-  seen = observe([], [], [], || {
+  seen = observe([], [("./in/main.mjs", "")], [], || {
     with RolldownCli(program: "rolldown", minify: True, args: ["--sourcemap"]) { outcome() }
   })
   flags = "--platform node --format esm --minify --sourcemap"
@@ -24,7 +25,7 @@ fn rolldown_is_started_with_its_arguments() {
 
 @test
 fn esbuild_is_started_with_its_arguments() {
-  seen = observe([], [], [], || {
+  seen = observe([], [("./in/main.mjs", "")], [], || {
     with EsbuildCli(program: "esbuild", minify: False, args: []) { outcome() }
   })
   flags = "--platform=node --format=esm --log-level=warning"
@@ -33,7 +34,7 @@ fn esbuild_is_started_with_its_arguments() {
 
 @test
 fn bun_is_started_with_its_arguments() {
-  seen = observe([], [], [], || {
+  seen = observe([], [("./in/main.mjs", "")], [], || {
     with BunBuildCli(program: "bun", minify: True, args: []) { outcome() }
   })
   flags = "--target=node --format=esm --minify"
@@ -42,7 +43,7 @@ fn bun_is_started_with_its_arguments() {
 
 @test
 fn webpack_is_started_with_its_arguments() {
-  seen = observe([], [], [], || {
+  seen = observe([], [("./in/main.mjs", "")], [], || {
     with WebpackCli(program: "webpack", minify: False, args: []) { outcome() }
   })
   dir = seen.result.split("/bundle.mjs").join("")
@@ -53,7 +54,7 @@ fn webpack_is_started_with_its_arguments() {
 }
 
 fn failed(output: Output) -> Seen {
-  observe([], [], [("esbuild", output)], || {
+  observe([], [("./in/main.mjs", "")], [("esbuild", output)], || {
     with EsbuildCli(program: "esbuild", minify: True, args: []) { outcome() }
   })
 }

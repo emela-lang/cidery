@@ -6,69 +6,109 @@
 import Std.Bytes
 import Std.Command
 import Std.Dynamic.{Decode, DecodeError}
+import Std.FileSystem.{FileSystem}
 import Std.Json.{SyntaxError}
 import Std.Path
 
 import CCompile.{CUnit}
+import Kinds.{Artifact, JsModule, WasmComponent}
 import Progress.{Broken, Progress}
 import Runner.{Runner}
-import Workspace.{Artifact, StepFailed, Workspace}
+import Workspace.{File, StepFailed, Workspace}
 
 ## `emela` from PATH.
 pub layer Emela { EmelaCli(program: "emela", args: []) }
 
+# ---- Where a pipeline starts ----
+
+## A project of Emela, or a single module. Only `emela_project` makes one.
+pub opaque type EmelaProject(file: File)
+
+impl EmelaProject: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+## Where a pipeline starts: the project in the directory `path`, which has a Pome.toml, or the module
+## `path`. A directory inside of a project is not one, since it does not show which project is meant.
+pub fn emela_project(path: String) -> EmelaProject
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  fs <- FileSystem
+  runner <- Runner
+  ws <- Workspace
+
+  runner.start(path)
+  file = ws.file(path)
+  found = ws.locate(file)
+  is_project = fs.exists(Path.join(found, "Pome.toml"))
+  is_module = found.ends_with(".emel") && fs.exists(found)
+
+  if !is_project && !is_module {
+    fail StepFailed(
+      step: "emela",
+      message: "`#{path}` is not a project of Emela: give a directory with a Pome.toml, or an .emel file",
+    )
+  }
+
+  EmelaProject(file:)
+}
+
 # ---- Steps ----
 
-## Looks for errors in `source`, an entry file or a project, and in its tests.
-pub fn emela_check(source: Artifact) -> () fails CompileFailed | StepFailed uses { EmelaCompile } {
-  emela <- EmelaCompile
-  _ = emela.check(source)
-}
-
-## Compiles `source` to ES modules. The artifact is the entry module.
-pub fn emela_js(source: Artifact) -> Artifact
+## Looks for errors in `project` and in its tests.
+pub fn emela_check(project: EmelaProject) -> ()
   fails CompileFailed | StepFailed
   uses { EmelaCompile } {
   emela <- EmelaCompile
-  emela.js(source)
+  _ = emela.check(project.file)
 }
 
-## Compiles `source` to C, for the step `cc`.
-pub fn emela_c(source: Artifact) -> CUnit fails CompileFailed | StepFailed uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.c(source)
-}
-
-## Compiles `source` to a component of WASI 0.3.
-pub fn emela_wasm(source: Artifact) -> Artifact
+## Compiles `project` to ES modules. The result is the entry module.
+pub fn emela_js(project: EmelaProject) -> JsModule
   fails CompileFailed | StepFailed
   uses { EmelaCompile } {
   emela <- EmelaCompile
-  emela.wasm(source)
+  emela.js(project.file)
 }
 
-## `emela_js` for the tests of `source`.
-pub fn emela_js_tests(source: Artifact) -> Tests[Artifact]
+## Compiles `project` to C, for the step `cc`.
+pub fn emela_c(project: EmelaProject) -> CUnit
   fails CompileFailed | StepFailed
   uses { EmelaCompile } {
   emela <- EmelaCompile
-  emela.js_tests(source)
+  emela.c(project.file)
 }
 
-## `emela_c` for the tests of `source`.
-pub fn emela_c_tests(source: Artifact) -> Tests[CUnit]
+## Compiles `project` to a component of WASI 0.3.
+pub fn emela_wasm(project: EmelaProject) -> WasmComponent
   fails CompileFailed | StepFailed
   uses { EmelaCompile } {
   emela <- EmelaCompile
-  emela.c_tests(source)
+  emela.wasm(project.file)
 }
 
-## `emela_wasm` for the tests of `source`.
-pub fn emela_wasm_tests(source: Artifact) -> Tests[Artifact]
+## `emela_js` for the tests of `project`.
+pub fn emela_js_tests(project: EmelaProject) -> Tests[JsModule]
   fails CompileFailed | StepFailed
   uses { EmelaCompile } {
   emela <- EmelaCompile
-  emela.wasm_tests(source)
+  emela.js_tests(project.file)
+}
+
+## `emela_c` for the tests of `project`.
+pub fn emela_c_tests(project: EmelaProject) -> Tests[CUnit]
+  fails CompileFailed | StepFailed
+  uses { EmelaCompile } {
+  emela <- EmelaCompile
+  emela.c_tests(project.file)
+}
+
+## `emela_wasm` for the tests of `project`.
+pub fn emela_wasm_tests(project: EmelaProject) -> Tests[WasmComponent]
+  fails CompileFailed | StepFailed
+  uses { EmelaCompile } {
+  emela <- EmelaCompile
+  emela.wasm_tests(project.file)
 }
 
 # ---- What goes in and out ----
@@ -83,7 +123,7 @@ pub type TestPlan(names: List[String], filtered_out: Int, event_prefix: String)
 
 ## A program without errors. `sources` are the `.emel` files that were read, without those that
 ## come with the compiler. `warnings` are what the compiler has to say about it.
-pub type Checked(sources: List[Artifact], warnings: List[Diagnostic])
+pub type Checked(sources: List[File], warnings: List[Diagnostic])
 
 pub enum Severity { Error, Warning }
   derive Eq, Show
@@ -118,13 +158,13 @@ impl CompileFailed: Show {
 # ---- The effect and its handler ----
 
 pub effect EmelaCompile {
-  suspend fn check(source: Artifact) -> Checked fails CompileFailed | StepFailed
-  suspend fn js(source: Artifact) -> Artifact fails CompileFailed | StepFailed
-  suspend fn c(source: Artifact) -> CUnit fails CompileFailed | StepFailed
-  suspend fn wasm(source: Artifact) -> Artifact fails CompileFailed | StepFailed
-  suspend fn js_tests(source: Artifact) -> Tests[Artifact] fails CompileFailed | StepFailed
-  suspend fn c_tests(source: Artifact) -> Tests[CUnit] fails CompileFailed | StepFailed
-  suspend fn wasm_tests(source: Artifact) -> Tests[Artifact] fails CompileFailed | StepFailed
+  suspend fn check(source: File) -> Checked fails CompileFailed | StepFailed
+  suspend fn js(source: File) -> JsModule fails CompileFailed | StepFailed
+  suspend fn c(source: File) -> CUnit fails CompileFailed | StepFailed
+  suspend fn wasm(source: File) -> WasmComponent fails CompileFailed | StepFailed
+  suspend fn js_tests(source: File) -> Tests[JsModule] fails CompileFailed | StepFailed
+  suspend fn c_tests(source: File) -> Tests[CUnit] fails CompileFailed | StepFailed
+  suspend fn wasm_tests(source: File) -> Tests[WasmComponent] fails CompileFailed | StepFailed
 }
 
 ## Runs `emela compiler`. `program` is the name of `emela` on PATH or its path. `args` are added
@@ -137,13 +177,11 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
     runner <- Runner
     answer = ask(self.program, ["check", ws.locate(source)])
     runner.did("emela", "no errors", files(answer))
-    resume(
-      Checked(sources: answer.sources.map(|path| ws.artifact(path)), warnings: answer.diagnostics),
-    )
+    resume(Checked(sources: answer.sources.map(|path| ws.file(path)), warnings: answer.diagnostics))
   }
 
   suspend fn js(source, resume) {
-    resume(module(emit(self.program, source, "js", ["--require-main", ..self.args])))
+    resume(js_module(emit(self.program, source, "js", ["--require-main", ..self.args])))
   }
 
   suspend fn c(source, resume) {
@@ -151,12 +189,12 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
   }
 
   suspend fn wasm(source, resume) {
-    resume(module(emit(self.program, source, "wasm", ["--require-main", ..self.args])))
+    resume(component(emit(self.program, source, "wasm", ["--require-main", ..self.args])))
   }
 
   suspend fn js_tests(source, resume) {
     output = emit(self.program, source, "js", ["--tests", ..self.args])
-    resume(Tests(program: module(output), plan: plan(output)))
+    resume(Tests(program: js_module(output), plan: plan(output)))
   }
 
   suspend fn c_tests(source, resume) {
@@ -166,7 +204,7 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
 
   suspend fn wasm_tests(source, resume) {
     output = emit(self.program, source, "wasm", ["--tests", ..self.args])
-    resume(Tests(program: module(output), plan: plan(output)))
+    resume(Tests(program: component(output), plan: plan(output)))
   }
 }
 
@@ -212,7 +250,7 @@ impl Severity: Decode {
 }
 
 ## Compiles into a directory of the workspace.
-fn emit(program: String, source: Artifact, target: String, flags: List[String]) -> Output
+fn emit(program: String, source: File, target: String, flags: List[String]) -> Output
   fails CompileFailed | StepFailed
   uses { Progress, Runner, Workspace } {
   ws <- Workspace
@@ -222,23 +260,32 @@ fn emit(program: String, source: Artifact, target: String, flags: List[String]) 
   answer.output match {
     Some(output) -> {
       runner <- Runner
-      runner.compiled("emela", module(output), "#{target}, #{files(answer)}")
+      runner.compiled("emela", main_file(output), "#{target}, #{files(answer)}")
       output
     }
     None -> fail unreadable("it has no output")
   }
 }
 
-fn module(output: Output) -> Artifact uses { Workspace } {
+## The file that the target starts with.
+fn main_file(output: Output) -> File uses { Workspace } {
   ws <- Workspace
-  ws.made(Path.join(output.dir, output.entry), output.digest, output.packages)
+  ws.made(Path.join(output.dir, output.entry), output.digest)
+}
+
+fn js_module(output: Output) -> JsModule uses { Workspace } {
+  JsModule(file: output.main_file(), needs: output.packages)
+}
+
+fn component(output: Output) -> WasmComponent uses { Workspace } {
+  WasmComponent(file: output.main_file())
 }
 
 fn unit(output: Output) -> CUnit fails StepFailed uses { Workspace } {
   ws <- Workspace
   output.cc match {
     Some(Cc(flags:, sources:, libs:, executable:)) -> {
-      CUnit(dir: ws.made(output.dir, output.digest, []), flags:, sources:, libs:, executable:)
+      CUnit(dir: ws.made(output.dir, output.digest), flags:, sources:, libs:, executable:)
     }
     None -> fail unreadable("it has no command line for C")
   }

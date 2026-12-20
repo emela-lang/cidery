@@ -35,14 +35,13 @@ pub fn files(home: String) -> List[(String, String)] {
   bundle = """
     # Makes one minified JS file.
 
-    import Cidery.Emela.{Emela, emela_js}
+    import Cidery.Emela.{Emela, emela_js, emela_project}
     import Cidery.Local.{Local}
     import Cidery.Report.{show_path}
-    import Cidery.Source.{source}
     import CideryJs.Bundler.{Rolldown, bundle}
 
     fn main() {
-      with Local, Emela, Rolldown { source(".") |> emela_js |> bundle |> show_path }
+      with Local, Emela, Rolldown { emela_project(".") |> emela_js |> bundle |> show_path }
     }
 
     """
@@ -50,14 +49,13 @@ pub fn files(home: String) -> List[(String, String)] {
     # Builds an executable and runs it.
 
     import Cidery.CCompile.{Cc, cc}
-    import Cidery.Emela.{Emela, emela_c}
+    import Cidery.Emela.{Emela, emela_c, emela_project}
     import Cidery.Exec.{exec}
     import Cidery.Local.{Local}
     import Cidery.Report.{show}
-    import Cidery.Source.{source}
 
     fn main() {
-      with Local, Emela, Cc { source(".") |> emela_c |> cc |> exec([]) |> show }
+      with Local, Emela, Cc { emela_project(".") |> emela_c |> cc |> exec([]) |> show }
     }
 
     """

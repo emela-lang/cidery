@@ -3,17 +3,18 @@
 import Std.Command
 import Std.Command.{Output}
 
+import Kinds.{Executable}
 import Progress.{file_name}
 import Runner.{Runner}
-import Workspace.{Artifact, StepFailed, Workspace}
+import Workspace.{StepFailed, Workspace}
 
-## Runs `file` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
+## Runs `program` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
 ## the step: the code is in the Output. Its standard input is empty.
-pub fn exec(file: Artifact, args: List[String]) -> Output
+pub fn exec(program: Executable, args: List[String]) -> Output
   fails StepFailed
   uses { Runner, Workspace } {
   ws <- Workspace
   runner <- Runner
-  path = ws.locate(file)
+  path = ws.locate(program.file)
   runner.run("run", Command.new(path, args), [file_name(path), ..args].join(" "))
 }

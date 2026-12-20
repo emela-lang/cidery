@@ -3,19 +3,22 @@
 import Std.Command
 import Std.Command.{Output}
 
+import Kinds.{WasmComponent}
 import Progress.{file_name}
 import Runner.{Runner}
-import Workspace.{Artifact, StepFailed, Workspace}
+import Workspace.{StepFailed, Workspace}
 
 ## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
 ## the step: the code is in the Output. Its standard input is empty.
-pub fn run_wasm(entry: Artifact, args: List[String]) -> Output fails StepFailed uses { WasmHost } {
+pub fn run_wasm(entry: WasmComponent, args: List[String]) -> Output
+  fails StepFailed
+  uses { WasmHost } {
   host <- WasmHost
   host.run(entry, args)
 }
 
 pub effect WasmHost {
-  suspend fn run(entry: Artifact, args: List[String]) -> Output fails StepFailed
+  suspend fn run(entry: WasmComponent, args: List[String]) -> Output fails StepFailed
 }
 
 ## `wasmtime` from PATH.
@@ -29,7 +32,7 @@ pub handler WasmtimeCli(program: String, args: List[String]): WasmHost {
   suspend fn run(entry, args, resume) {
     ws <- Workspace
     runner <- Runner
-    path = ws.locate(entry)
+    path = ws.locate(entry.file)
     flags = List.flatten([["run", "-S", "p3=y", "--dir", "."], self.args, [path], args])
     what = [self.program, file_name(path), ..args].join(" ")
     resume(runner.run("run", Command.new(self.program, flags), what))

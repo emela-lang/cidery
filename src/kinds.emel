@@ -1,0 +1,39 @@
+# What goes from one step to the next: a file, and what kind of thing is in it. A step takes the
+# kind that it can use, so steps in the wrong order are a type error.
+
+import Workspace
+import Workspace.{File}
+
+pub trait Artifact {
+  fn file(artifact: Self) -> File
+}
+
+pub type JsModule(file: File, needs: List[String])
+
+pub type Executable(file: File)
+
+pub type WasmComponent(file: File)
+
+impl JsModule: Artifact {
+  fn file(artifact) {
+    if artifact.needs == [] { artifact.file } else { Workspace.with_id(artifact.file, None) }
+  }
+}
+
+impl Executable: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+impl WasmComponent: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+pub fn provide(entry: JsModule, name: String, module: JsModule) -> JsModule {
+  id = (Workspace.own_id(entry.file), Workspace.own_id(module.file)) match {
+    (Some(entry), Some(module)) -> Some(Workspace.digest([name, entry, module]))
+    _                           -> None
+  }
+
+  needs = entry.needs.filter(|needed| needed != name).append(module.needs)
+  JsModule(file: Workspace.with_id(entry.file, id), needs:)
+}

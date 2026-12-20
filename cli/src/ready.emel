@@ -5,7 +5,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
 import Cidery.CCompile.{CCompile, cc}
-import Cidery.Emela.{CompileFailed, EmelaCompile, emela_c}
+import Cidery.Emela.{CompileFailed, EmelaCompile}
 import Cidery.Runner.{Runner}
 import Cidery.Workspace
 import Cidery.Workspace.{StepFailed, Workspace}
@@ -48,15 +48,15 @@ fn build(pipeline: Pipeline, directory: String) -> String
   fs <- FileSystem
   ws <- Workspace
   emela <- EmelaCompile
-  source = ws.artifact(pipeline.path)
+  source = ws.file(pipeline.path)
   sources = emela.check(source).sources.map(|file| ws.locate(file))
   manifest = [inside(directory, "Pome.toml"), inside(directory, "Pome.lock")]
   # Read before the build: a file that changes meanwhile is then seen the next time.
   first = digest(sources)
-  unit = source |> emela_c
+  unit = emela.c(source)
   # The C files of `@external` are compiled where they are. The other sources are in the output.
   files = List.flatten([sources, manifest, unit.sources.filter(|file| file.starts_with("/"))])
-  path = ws.locate(cc(unit))
+  path = ws.locate(cc(unit).file)
   if first == digest(sources) {
     write_record(pipeline.name, [path, digest(files).or(""), ..files])
   }

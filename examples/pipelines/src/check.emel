@@ -1,11 +1,10 @@
 # Looks for errors in the app.
 
-import Cidery.Emela.{Emela, emela_check}
+import Cidery.Emela.{Emela, emela_check, emela_project}
 import Cidery.Local.{Local}
-import Cidery.Source.{source}
 
 fn main() {
   with Local, Emela {
-    source("app") |> emela_check
+    emela_project("app") |> emela_check
   }
 }

@@ -1,14 +1,13 @@
 # Bundles the app and runs it.
 
-import Cidery.Emela.{Emela, emela_js}
+import Cidery.Emela.{Emela, emela_js, emela_project}
 import Cidery.Local.{Local}
 import Cidery.Report.{show}
-import Cidery.Source.{source}
 import CideryJs.Bundler.{Rolldown, bundle}
 import CideryJs.Host.{Node, run_js}
 
 fn main() {
   with Local, Emela, Rolldown, Node {
-    source("app") |> emela_js |> bundle |> run_js([]) |> show
+    emela_project("app") |> emela_js |> bundle |> run_js([]) |> show
   }
 }

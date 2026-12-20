@@ -2,9 +2,15 @@
 
 import Std.FileSystem.{FileSystem}
 
-import Modules.{with_module}
+import Modules.{js_file, with_module}
+import Cidery.Kinds.{Artifact, JsModule}
 import Cidery.Testing.{observe}
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Workspace
+import Cidery.Workspace.{File, StepFailed, Workspace}
+
+fn js(file: File, needs: List[String]) -> JsModule {
+  JsModule(file:, needs:)
+}
 
 @test
 fn a_module_is_found_by_its_name() {
@@ -13,9 +19,9 @@ fn a_module_is_found_by_its_name() {
     fs <- FileSystem
     (|| {
       _ = with_module(
-        ws.made("a/main.mjs", Some("1"), ["m"]),
+        js(ws.made("a/main.mjs", Some("1")), ["m"]),
         "m",
-        ws.made("b/m.js", Some("2"), []),
+        js(ws.made("b/m.js", Some("2")), []),
       )
       fs.read_text("./a/node_modules/m/index.js")
     })() escape { _ -> "failed" }
@@ -28,8 +34,14 @@ fn identity(needs: List[String], id: Option[String]) -> String {
   observe([], [("./a/main.mjs", "")], [], || {
     ws <- Workspace
     (|| {
-      ws.identity(
-        with_module(ws.made("a/main.mjs", Some("1"), needs), "m", ws.made("m.js", id, [])),
+      Workspace.own_id(
+        Artifact.file(
+          with_module(
+            js(ws.made("a/main.mjs", Some("1")), needs),
+            "m",
+            js(ws.made("m.js", id), []),
+          ),
+        ),
       ).or("none")
     })() escape { StepFailed(message:, ..) -> message }
   }).result
@@ -42,4 +54,18 @@ fn what_it_is_made_of_is_known_when_nothing_is_missing() {
   assert identity(["m"], Some("2")) != identity(["m"], Some("3"))
   assert identity(["m", "other"], Some("2")) == "none"
   assert identity(["m"], None) == "none"
+}
+
+fn entered(path: String) -> String {
+  observe([], [("./a.mjs", ""), ("./a.txt", "")], [], || {
+    ws <- Workspace
+    (|| ws.locate(js_file(path).file))() escape { StepFailed(message:, ..) -> message }
+  }).result
+}
+
+@test
+fn a_js_file_is_taken_and_others_are_refused() {
+  assert entered("a.mjs") == "./a.mjs"
+  assert entered("a.txt").contains("`a.txt` is not a JS module")
+  assert entered("b.mjs").contains("is not a JS module")
 }

@@ -2,14 +2,13 @@
 
 import Cidery.CCompile.{Cc, cc}
 import Cidery.Emela.TestReport.{read_tests, show_tests}
-import Cidery.Emela.{Emela, emela_c_tests}
+import Cidery.Emela.{Emela, emela_c_tests, emela_project}
 import Cidery.Exec.{exec}
 import Cidery.Local.{Local}
-import Cidery.Source.{source}
 
 fn main() {
   with Local, Emela, Cc {
-    tests = source("app") |> emela_c_tests
+    tests = emela_project("app") |> emela_c_tests
     tests.program |> cc |> exec([]) |> read_tests(tests.plan) |> show_tests
   }
 }

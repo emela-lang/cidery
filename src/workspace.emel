@@ -1,7 +1,7 @@
-# Artifacts, and the place they are kept in.
+# Files, and the place they are kept in.
 #
-# A pipeline only passes artifacts from one step to the next. What an artifact is on the host is known
-# to the handlers of the steps, through the effect Workspace. A fn that looks inside an artifact
+# A pipeline only passes files from one step to the next. What a file is on the host is known
+# to the handlers of the steps, through the effect Workspace. A fn that looks inside a file
 # therefore has Workspace in its `uses`, and one that does not is a sequence of steps that does not
 # depend on what the steps produce.
 
@@ -9,16 +9,14 @@ import Std.FileSystem.{FileSystem, FileAccessDenied, NotADirectory, FileSystemFa
 import Std.Bytes
 import Std.Path
 
-## A file or a directory that a step reads or has made. It has neither Eq nor Show, so a pipeline
-## cannot tell two artifacts apart.
+## A file or a directory that a step reads or has made. What kind of thing is in it is a type of
+## Kinds. It has neither Eq nor Show, so a pipeline cannot tell two files apart.
 ##
-## `id` tells what is in it: two artifacts with the same `id` have the same contents. It is None for
+## `id` tells what is in it: two files with the same `id` have the same contents. It is None for
 ## a file that no step made, because nothing tells what a tool reads besides it.
-##
-## `needs` are the packages that a JS module imports and that no step has provided yet.
-pub opaque type Artifact(path: String, id: Option[String], needs: List[String])
+pub opaque type File(path: String, id: Option[String])
 
-## A step of a pipeline could not make its artifact. `step` is the name of the tool, and `message` is
+## A step of a pipeline could not do its work. `step` is the name of the tool, and `message` is
 ## for people.
 pub error StepFailed(step: String, message: String)
 
@@ -29,17 +27,15 @@ impl StepFailed: Show {
   }
 }
 
-## Opens artifacts. For the handlers of steps, and for the start of a pipeline.
+## Opens files. For the handlers of steps, and for the start of a pipeline.
 pub effect Workspace {
-  ## The artifact of the file or the directory at `path`, relative to the working directory of the
+  ## The file or the directory at `path`, relative to the working directory of the
   ## build. Does not look whether it exists.
-  fn artifact(path: String) -> Artifact
-  ## The artifact that a step made at `path`.
-  fn made(path: String, id: Option[String], needs: List[String]) -> Artifact
-  ## The `id` of an artifact. None while it needs a package, whose contents nothing tells.
-  fn identity(artifact: Artifact) -> Option[String]
-  ## The path of an artifact.
-  fn locate(artifact: Artifact) -> String
+  fn file(path: String) -> File
+  ## The file that a step made at `path`.
+  fn made(path: String, id: Option[String]) -> File
+  ## The path of a file.
+  fn locate(file: File) -> String
   ## A directory for the output of `step`, which exists when this returns. The same `step` and
   ## `key` give the same directory, so `key` holds everything that tells two runs of a step apart.
   ## The files of an earlier run are still in it.
@@ -50,13 +46,11 @@ pub effect Workspace {
 pub handler LocalWorkspace(root: String): Workspace {
   init(root: String) { Self(root:) }
 
-  fn artifact(path) { Artifact(path: explicit(path), id: None, needs: []) }
+  fn file(path) { File(path: explicit(path), id: None) }
 
-  fn made(path, id, needs) { Artifact(path: explicit(path), id:, needs:) }
+  fn made(path, id) { File(path: explicit(path), id:) }
 
-  fn identity(artifact) { if artifact.needs == [] { artifact.id } else { None } }
-
-  fn locate(artifact) { artifact.path }
+  fn locate(file) { file.path }
 
   suspend fn output(step, key, resume) {
     fs <- FileSystem
@@ -70,30 +64,25 @@ pub handler LocalWorkspace(root: String): Workspace {
   }
 }
 
-## The artifact of the text file at `path`, which tells by its contents whether it has changed. For
+## The text file at `path`, which tells by its contents whether it has changed. For
 ## a file that reads no other.
-pub fn text_artifact(step: String, path: String) -> Artifact
+pub fn text_file(step: String, path: String) -> File
   fails StepFailed
   uses { FileSystem, Workspace } {
   ws <- Workspace
   fs <- FileSystem
   text = fs.read_text(path) escape { _ -> fail StepFailed(step:, message: "cannot read `#{path}`") }
-  ws.made(path, Some(digest([text])), [])
+  ws.made(path, Some(digest([text])))
 }
 
-## Tells what is in the file of `artifact` itself, whether or not its packages are provided.
-pub fn own_id(artifact: Artifact) -> Option[String] {
-  artifact.id
+## The `id` of `file`.
+pub fn own_id(file: File) -> Option[String] {
+  file.id
 }
 
-## `entry`, whose package `name` is `module`.
-pub fn provided(entry: Artifact, name: String, module: Artifact) -> Artifact {
-  id = (entry.id, module.id) match {
-    (Some(entry), Some(module)) -> Some(digest([name, entry, module]))
-    _                           -> None
-  }
-  needs = entry.needs.filter(|needed| needed != name).append(module.needs)
-  Artifact(path: entry.path, id:, needs:)
+## `file` with `id` in place of its own.
+pub fn with_id(file: File, id: Option[String]) -> File {
+  File(id:, ..file)
 }
 
 ## Puts `./` in front of a relative path. Tools read `a/b.mjs` as the name of a package, and a path

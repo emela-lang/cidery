@@ -1,18 +1,20 @@
 import WasmHost.{WasmtimeCli, run_wasm}
 import Report
-import Source.{source}
+import Kinds.{WasmComponent}
 import Testing.{exited, observe}
-import Workspace.{StepFailed}
+import Workspace.{StepFailed, Workspace}
 
 @test
 fn it_runs_the_program_with_its_arguments() {
   seen = observe([], [], [("wasmtime", exited(3, "", ""))], || {
     with WasmtimeCli(program: "wasmtime", args: ["--flag"]) {
-      (|| "#{source("a.mjs") |> run_wasm(["x"]) |> Report.exit_code}")() escape {
+      ws <- Workspace
+      entry = WasmComponent(file: ws.file("a.wasm"))
+      (|| "#{entry |> run_wasm(["x"]) |> Report.exit_code}")() escape {
         StepFailed(message:, ..) -> message
       }
     }
   })
   assert seen.result == "3"
-  assert seen.commands == ["wasmtime run -S p3=y --dir . --flag ./a.mjs x"]
+  assert seen.commands == ["wasmtime run -S p3=y --dir . --flag ./a.wasm x"]
 }
