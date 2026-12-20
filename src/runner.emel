@@ -2,25 +2,37 @@
 # and a pipeline can be planned instead of run.
 
 import Std.Bytes
+import Std.Clock.{Clock}
+import Std.Duration
+import Std.Duration.{Duration}
+import Std.Instant
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
+import Blush.{Ink}
+
+import Progress
+import Progress.{Broken, Create, Done, Kept, Last, Progress, Replace, Started, file_name}
 import Tool
 import Workspace
 import Workspace.{Artifact, StepFailed, Workspace}
 
 pub effect Runner {
+  ## A pipeline starts with `path`.
+  fn start(path: String) -> ()
   ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
   ## `inputs` or in `request`.
   suspend fn make(step: String, request: Request, inputs: List[Artifact], out: String) -> Artifact
     fails StepFailed
-  ## Runs `request` for what it writes to its standard streams.
-  suspend fn run(step: String, request: Request) -> Output fails StepFailed
+  ## Runs `request` for what it writes to its standard streams. `what` is a short form of it.
+  suspend fn run(step: String, request: Request, what: String) -> Output fails StepFailed
   ## The compiler has made `artifact`, in a plan as well. `about` describes it.
   suspend fn compiled(step: String, artifact: Artifact, about: String) -> () fails StepFailed
-  ## The end of a pipeline. `print` shows the result, and `about` stands for it in a plan.
-  fn last(about: String, print: fn() -> ExitCode uses { Stdout }) -> ExitCode
+  ## The compiler has found no errors, in a plan as well.
+  fn checked(step: String, about: String) -> ()
+  ## The end of a pipeline. `show` shows the result, and `about` stands for it in a plan.
+  fn last(step: String, about: String, show: fn() -> ExitCode uses { Stdout }) -> ExitCode
 }
 
 ## Uncached is a file that is there, and whose inputs are not all known.
@@ -36,6 +48,15 @@ pub handler RunOrPlan(planning: Bool): Runner {
     Self(planning: args.get(0) == Some("plan"))
   }
 
+  fn start(path) {
+    if self.planning {
+      print(Progress.source_line(path))
+    } else {
+      progress <- Progress
+      progress.start(path)
+    }
+  }
+
   suspend fn make(step, request, inputs, out, resume) {
     ws <- Workspace
     ids = inputs.filter_map(|input| ws.identity(input))
@@ -46,23 +67,41 @@ pub handler RunOrPlan(planning: Bool): Runner {
     }
     change = change(out, key)
     if self.planning {
-      show(step, change, out)
-      if change != Unchanged { detail(words(request)) }
-    } else if change != Unchanged {
+      show(step, change, out, "")
+      if change != Unchanged {
+        if !words(request).contains(out) { print(Progress.detail_line(out)) }
+        print(Progress.detail_line(words(request)))
+      }
+    } else if change == Unchanged {
+      progress <- Progress
+      progress.step(Kept, step, file_name(out), "unchanged")
+    } else {
+      progress <- Progress
+      clock <- Clock
+      start = clock.now()
       # A tool that fails may leave half a file, which must not look finished.
       forget(step, out)
-      Tool.run(step, request)
+      Tool.run(step, request) escape {
+        StepFailed(step:, message:) -> {
+          progress.step(Broken, step, file_name(out), "")
+          fail StepFailed(step:, message:)
+        }
+      }
       remember(step, out, key)
+      progress.step(Done, step, file_name(out), time(Instant.since(clock.now(), start)))
     }
     resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
   }
 
-  suspend fn run(step, request, resume) {
+  suspend fn run(step, request, what, resume) {
     if self.planning {
-      line(step, "$ #{words(request)}")
+      print(Progress.step_line(Started, step, what, ""))
+      print(Progress.detail_line(words(request)))
       nothing = Bytes.encode_utf8("")
       resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
     } else {
+      progress <- Progress
+      progress.step(Started, step, what, "")
       resume(Tool.output(step, request))
     }
   }
@@ -72,20 +111,30 @@ pub handler RunOrPlan(planning: Bool): Runner {
     out = ws.locate(artifact)
     key = ws.identity(artifact)
     if self.planning {
-      show(step, change(out, key), out)
-      detail(about)
+      show(step, change(out, key), out, about)
     } else {
+      progress <- Progress
       remember(step, out, key)
+      progress.step(Done, step, file_name(out), about)
     }
     resume(())
   }
 
-  fn last(about, print) {
+  fn checked(step, about) {
     if self.planning {
-      detail(about)
+      print(Progress.step_line(Done, step, "no errors", about))
+    } else {
+      progress <- Progress
+      progress.step(Done, step, "no errors", about)
+    }
+  }
+
+  fn last(step, about, show) {
+    if self.planning {
+      print(Progress.step_line(Last, step, about, ""))
       EXIT_SUCCESS
     } else {
-      print()
+      show()
     }
   }
 }
@@ -138,31 +187,28 @@ fn version(step: String, request: Request) -> String fails StepFailed uses { Com
 
 # ---- The plan ----
 
-fn show(step: String, change: Change, out: String) -> () uses { Stdout } {
-  line(
-    step,
-    change match {
-      New       -> "+ #{out}  (new)"
-      Changed   -> "~ #{out}  (changed)"
-      Unchanged -> "= #{out}  (unchanged)"
-      Uncached  -> "~ #{out}  (always made)"
-    },
-  )
+fn show(step: String, change: Change, out: String, about: String) -> () uses { Ink, Stdout } {
+  (mark, word) = change match {
+    New       -> (Create, "new")
+    Changed   -> (Replace, "changed")
+    Unchanged -> (Kept, "unchanged")
+    Uncached  -> (Replace, "always made")
+  }
+  after = if about == "" { word } else { "#{word}, #{about}" }
+  print(Progress.step_line(mark, step, file_name(out), after))
 }
 
-fn detail(text: String) -> () uses { Stdout } {
-  line("", "  #{text}")
-}
-
-fn line(step: String, text: String) -> () uses { Stdout } {
+fn print(line: String) -> () uses { Stdout } {
   out <- Stdout
-  out.print_line("#{step}#{spaces(10 - step.length())}#{text}")
+  out.print_line(line)
 }
 
 fn words(request: Request) -> String {
   [request.program, ..request.args].join(" ")
 }
 
-fn spaces(count: Int) -> String {
-  if count <= 0 { "" } else { " #{spaces(count - 1)}" }
+## `840ms`, `2.1s`.
+fn time(duration: Duration) -> String {
+  ms = Duration.to_milliseconds(duration)
+  if ms < 1000 { "#{ms}ms" } else { "#{ms / 1000}.#{ms % 1000 / 100}s" }
 }

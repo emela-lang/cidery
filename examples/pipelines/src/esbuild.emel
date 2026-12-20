@@ -3,8 +3,8 @@
 import Cidery.Compiler.{emela_js}
 import Cidery.JsBundle.{Esbuild, bundle}
 import Cidery.Report.{show_path}
+import Cidery.Source.{source}
 import Cidery.Tools.{Tools}
-import Cidery.Workspace.{source}
 
 fn main() {
   with Tools, Esbuild(program: "esbuild", minify: True, args: []) {

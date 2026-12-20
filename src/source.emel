@@ -1,0 +1,12 @@
+# Where a pipeline starts.
+
+import Runner.{Runner}
+import Workspace.{Artifact, Workspace}
+
+## The file or the directory at `path`.
+pub fn source(path: String) -> Artifact uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  runner.start(path)
+  ws.artifact(path)
+}

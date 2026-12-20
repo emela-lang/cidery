@@ -20,12 +20,14 @@ import Compiler.{
 }
 import Launch.{Hosts, Launch, exec, node, wasmtime}
 import Report
-import Report.{Report, Silent}
-import Runner.{RunOrPlan}
-import RunnerTest.{Arguments}
+import Progress.{Silent}
+import Blush.{Plain}
+import Runner.{RunOrPlan, Runner}
+import RunnerTest.{Arguments, Stopped}
 import TestReport
 import TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
-import Workspace.{Artifact, LocalWorkspace, StepFailed, Workspace, source}
+import Source.{source}
+import Workspace.{Artifact, LocalWorkspace, StepFailed, Workspace}
 
 ## Records each request. `emela` answers with `compiler`, and every other program with `program`.
 handler Machine(compiler: Output, program: Output): Command {
@@ -49,12 +51,20 @@ fn command_line(request: Request) -> String {
 fn observe(
   compiler: Output,
   program: Output,
-  body: fn() -> String uses { CCompile, Compiler, Launch, Report, Workspace },
+  body: fn() -> String uses { CCompile, Compiler, Launch, Runner, Workspace },
 ) -> (String, List[String]) {
   (((result, received), _), _) = State.run(TestFiles(files: [], directories: [".", "./o"]), || {
     State.run(StdoutText(text: ""), || {
       State.run([], || {
-        with TestFileSystem, Arguments(list: []), TestStdout, Machine(compiler:, program:), Silent {
+        with (
+          TestFileSystem,
+          Arguments(list: []),
+          Plain,
+          Stopped,
+          TestStdout,
+          Machine(compiler:, program:),
+          Silent,
+        ) {
           with LocalWorkspace(root: "out"), RunOrPlan {
             with EmelaCompiler(program: "emela", args: ["--filter=a"]) {
               with Cc(program: "cc", args: ["-g"]) {
@@ -86,10 +96,10 @@ fn ended(
     CCompile,
     Compiler,
     Launch,
-    Report,
+    Runner,
     Workspace,
   },
-) -> String uses { CCompile, Compiler, Launch, Report, Workspace } {
+) -> String uses { CCompile, Compiler, Launch, Runner, Workspace } {
   (|| "exit #{Report.exit_code(pipeline())}")() escape {
     CompileFailed(diagnostics:, rendered:) -> "#{diagnostics.length()} #{rendered}"
     StepFailed(step:, message:)            -> "#{step}: #{message}"
@@ -98,7 +108,7 @@ fn ended(
 
 fn js() -> Output
   fails CompileFailed | StepFailed
-  uses { Compiler, Launch, Workspace } {
+  uses { Compiler, Launch, Runner, Workspace } {
   source("app") |> emela_js |> node(["x"])
 }
 

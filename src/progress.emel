@@ -1,0 +1,111 @@
+# What people see while a pipeline runs, on standard error. Standard output has only the result.
+
+import Std.Process.{Stderr}
+
+import Blush
+import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red, yellow}
+
+import Terminal.{Terminal}
+
+pub effect Progress {
+  ## The warnings of a program, as text that ends with a newline, or `""`.
+  fn warnings(rendered: String) -> ()
+  ## A pipeline starts with `path`.
+  fn start(path: String) -> ()
+  ## What has happened to `step`. `about` is a detail, or `""`.
+  fn step(mark: Mark, step: String, what: String, about: String) -> ()
+}
+
+pub enum Mark {
+  ## The step has made its file.
+  Done
+  ## The file of the step is still good.
+  Kept
+  ## The step starts a program of the pipeline.
+  Started
+  ## The tool of the step has failed.
+  Broken
+  ## In a plan: the step would make a file that is not there.
+  Create
+  ## In a plan: the step would make its file again.
+  Replace
+  ## In a plan: the end of the pipeline.
+  Last
+}
+
+## Writes to standard error, with styles if it is a terminal.
+pub handler ProgressToStderr(styled: Bool): Progress {
+  init() {
+    terminal <- Terminal
+    Self(styled: Blush.wanted(terminal.stderr()))
+  }
+
+  fn warnings(rendered) {
+    err <- Stderr
+    err.print(rendered)
+  }
+
+  fn start(path) {
+    err <- Stderr
+    err.print_line(
+      if self.styled {
+        with Colored { source_line(path) }
+      } else {
+        with Plain { source_line(path) }
+      },
+    )
+  }
+
+  fn step(mark, step, what, about) {
+    err <- Stderr
+    err.print_line(
+      if self.styled {
+        with Colored { step_line(mark, step, what, about) }
+      } else {
+        with Plain { step_line(mark, step, what, about) }
+      },
+    )
+  }
+}
+
+## Writes nothing.
+pub handler Silent: Progress {
+  fn warnings(_rendered) { () }
+
+  fn start(_path) { () }
+
+  fn step(_mark, _step, _what, _about) { () }
+}
+
+## A step, in the form that it has in the code of the pipeline.
+pub fn step_line(mark: Mark, step: String, what: String, about: String) -> String
+  uses { Ink } {
+  (symbol, name) = mark match {
+    Done    -> ("✓" |> green |> bold, bold(what))
+    Kept    -> (dim("="), dim(what))
+    Started -> ("$" |> magenta |> bold, bold(what))
+    Broken  -> ("✗" |> red |> bold, bold(what))
+    Create  -> ("+" |> green |> bold, bold(what))
+    Replace -> ("~" |> yellow |> bold, bold(what))
+    Last    -> (" ", dim(what))
+  }
+  after = if about == "" { name } else { "#{pad_end(name, 14)}  #{dim(about)}" }
+  "#{dim("|>")} #{step |> color(208) |> bold |> pad_end(STEP_WIDTH)}#{symbol} #{after}"
+}
+
+## What a pipeline starts with.
+pub fn source_line(path: String) -> String uses { Ink } {
+  "   #{bold(path)}"
+}
+
+## More about the step above, below its name.
+pub fn detail_line(text: String) -> String uses { Ink } {
+  "#{pad_end("", STEP_WIDTH + 5)}#{dim(text)}"
+}
+
+## The last part of a path.
+pub fn file_name(path: String) -> String {
+  path.split("/").last().or(path)
+}
+
+const STEP_WIDTH: Int = 12

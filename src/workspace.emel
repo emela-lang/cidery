@@ -27,12 +27,6 @@ impl StepFailed: Show {
   }
 }
 
-## Where a pipeline starts: the file or the directory at `path`.
-pub fn source(path: String) -> Artifact uses { Workspace } {
-  ws <- Workspace
-  ws.artifact(path)
-}
-
 ## Opens artifacts. For the handlers of steps, and for the start of a pipeline.
 pub effect Workspace {
   ## The artifact of the file or the directory at `path`, relative to the working directory of the

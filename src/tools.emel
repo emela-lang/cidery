@@ -8,16 +8,19 @@ import CCompile.{Cc}
 import Compiler.{EmelaCompiler}
 import JsBundle.{Rolldown}
 import Launch.{Hosts}
-import Report.{ReportToStderr}
+import Progress.{ProgressToStderr}
 import Runner.{RunOrPlan}
+import Terminal.{StdoutInk, SystemTerminal}
 import Workspace.{LocalWorkspace}
 
 ## A handler for every step, and those of the host that they need.
 pub layer Tools {
   Process
+  SystemTerminal
+  StdoutInk
   RunOrPlan
   LocalWorkspace(root: ".cidery")
-  ReportToStderr
+  ProgressToStderr
   EmelaCompiler(program: "emela", args: [])
   Cc(program: "cc", args: [])
   Rolldown(program: "rolldown", minify: True, args: [])

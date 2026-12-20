@@ -9,7 +9,7 @@ import Std.Dynamic.{Decode, DecodeError}
 import Std.Json.{SyntaxError}
 import Std.Path
 
-import Report.{Report}
+import Progress.{Broken, Progress}
 import Runner.{Runner}
 import Workspace.{Artifact, StepFailed, Workspace}
 
@@ -136,7 +136,9 @@ pub handler EmelaCompiler(program: String, args: List[String]): Compiler {
 
   suspend fn check(source, resume) {
     ws <- Workspace
+    runner <- Runner
     answer = ask(self.program, ["check", ws.locate(source)])
+    runner.checked("emela", files(answer))
     resume(
       Checked(sources: answer.sources.map(|path| ws.artifact(path)), warnings: answer.diagnostics),
     )
@@ -212,17 +214,15 @@ impl Severity: Decode {
 ## Compiles into a directory of the workspace.
 fn emit(program: String, source: Artifact, target: String, flags: List[String]) -> Output
   fails CompileFailed | StepFailed
-  uses { Command, Report, Runner, Workspace } {
+  uses { Command, Progress, Runner, Workspace } {
   ws <- Workspace
   args = [ws.locate(source), "--target", target, ..flags]
   dir = ws.output("emela", [program, ..args])
   answer = ask(program, ["emit", ..args.append(["--out-dir", dir])])
   answer.output match {
     Some(output) -> {
-      count = answer.sources.length()
-      files = if count == 1 { "1 file" } else { "#{count} files" }
       runner <- Runner
-      runner.compiled("emela", module(output), "#{target}, from #{files}")
+      runner.compiled("emela", module(output), "#{target}, #{files(answer)}")
       output
     }
     None -> fail unreadable("it has no output")
@@ -244,6 +244,11 @@ fn unit(output: Output) -> CUnit fails StepFailed uses { Workspace } {
   }
 }
 
+fn files(answer: Answer) -> String {
+  count = answer.sources.length()
+  if count == 1 { "from 1 file" } else { "from #{count} files" }
+}
+
 fn plan(output: Output) -> TestPlan fails StepFailed {
   output.tests match {
     Some(plan) -> plan
@@ -254,9 +259,9 @@ fn plan(output: Output) -> TestPlan fails StepFailed {
 ## The answer to a request, when the program has no errors. Reports the warnings.
 fn ask(program: String, args: List[String]) -> Answer
   fails CompileFailed | StepFailed
-  uses { Command, Report } {
+  uses { Command, Progress } {
   cmd <- Command
-  report <- Report
+  progress <- Progress
   output = cmd.run(Command.new(program, ["compiler", ..args])) escape {
     ProgramNotFound(program:) -> fail StepFailed(
       step: "emela",
@@ -273,9 +278,10 @@ fn ask(program: String, args: List[String]) -> Answer
   }
   answer = read(text)
   if !answer.ok {
+    progress.step(Broken, "emela", "does not compile", "")
     fail CompileFailed(diagnostics: answer.diagnostics, rendered: answer.rendered)
   }
-  report.warnings(answer.rendered)
+  progress.warnings(answer.rendered)
   answer
 }
 

@@ -1,4 +1,4 @@
-# What people see of a pipeline: its last step, and the warnings on the way.
+# The last steps of a pipeline, which show its result on standard output.
 
 import Std.Bytes.{Bytes}
 import Std.Command.{Exited, Output, Signaled}
@@ -12,7 +12,7 @@ pub fn show_path(artifact: Artifact) -> ExitCode uses { Runner, Workspace } {
   ws <- Workspace
   runner <- Runner
   path = ws.locate(artifact)
-  runner.last("prints the path of the result", || {
+  runner.last("show_path", "prints the path of the result", || {
     out <- Stdout
     out.print_line(path)
     EXIT_SUCCESS
@@ -24,7 +24,7 @@ pub fn show(output: Output) -> ExitCode uses { Runner, Stderr } {
   runner <- Runner
   err <- Stderr
   err.print(text(output.stderr))
-  runner.last("prints what the program wrote, and ends with its exit code", || {
+  runner.last("show", "prints what the program wrote, and ends with its exit code", || {
     out <- Stdout
     out.print(text(output.stdout))
     Process.exit_code(exit_code(output))
@@ -37,24 +37,6 @@ pub fn exit_code(output: Output) -> Int {
     Exited(code:)     -> code
     Signaled(signal:) -> 128 + signal
   }
-}
-
-pub effect Report {
-  ## The warnings of a program, as text that ends with a newline, or `""`.
-  fn warnings(rendered: String) -> ()
-}
-
-## Writes to standard error.
-pub handler ReportToStderr: Report {
-  fn warnings(rendered) {
-    err <- Stderr
-    err.print(rendered)
-  }
-}
-
-## Writes nothing.
-pub handler Silent: Report {
-  fn warnings(_rendered) { () }
 }
 
 fn text(bytes: Bytes) -> String {

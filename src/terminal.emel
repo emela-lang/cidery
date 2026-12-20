@@ -1,0 +1,34 @@
+# Whether people see the output. Std has no way to ask, so this is the only module of Cidery with
+# external functions, and the reason for `[external]` in the Pome.toml of a project of pipelines.
+
+import Std.Env.{Env}
+
+import Blush
+import Blush.{Ink}
+
+pub effect Terminal {
+  ## Whether standard output is a terminal.
+  fn stdout() -> Bool
+  ## Whether standard error is a terminal.
+  fn stderr() -> Bool
+}
+
+@external(js, "./terminal.mjs", "isTerminal")
+@external(c, "./terminal.c", "cidery_is_terminal")
+fn is_terminal(fd: Int) -> Bool uses { ProcessHost }
+
+pub handler SystemTerminal: Terminal {
+  fn stdout() { is_terminal(1) }
+
+  fn stderr() { is_terminal(2) }
+}
+
+## Styles what goes to standard output, if people see it there.
+pub handler StdoutInk(on: Bool): Ink {
+  init() {
+    terminal <- Terminal
+    Self(on: Blush.wanted(terminal.stdout()))
+  }
+
+  fn enabled() { self.on }
+}

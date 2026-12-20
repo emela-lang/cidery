@@ -8,8 +8,8 @@ A pipeline is a file: a program whose `main` is a chain of steps.
 import Cidery.Compiler.{emela_js}
 import Cidery.JsBundle.{bundle}
 import Cidery.Report.{show_path}
+import Cidery.Source.{source}
 import Cidery.Tools.{Tools}
-import Cidery.Workspace.{source}
 
 fn main() {
   with Tools { source("app") |> emela_js |> bundle |> show_path }
@@ -64,7 +64,9 @@ my-app/
     src/bundle.emel
 ```
 
-`build/Pome.toml` points to a clone of this repository, as a path from `build/`:
+`build/Pome.toml` points to clones of this repository and of
+[Blush](https://github.com/emela-lang/blush), which styles the output, as paths from `build/`.
+`[external]` allows Cidery to ask whether the output is a terminal:
 
 ```toml
 [pome]
@@ -77,6 +79,10 @@ emela = "0.29.2"
 
 [replace]
 "github.com/emela-lang/cidery" = { path = "../../cidery" }
+"github.com/emela-lang/blush" = { path = "../../blush" }
+
+[external]
+allow = ["github.com/emela-lang/cidery"]
 ```
 
 `build/src/bundle.emel` is the file at the top of this page, with `source(".")`. Paths are relative
@@ -97,12 +103,14 @@ With the argument `plan`, a pipeline shows what it would do. The file of the pip
 
 ```
 $ emela run src/run_native.emel -- plan
-emela     = ./.cidery/emela-295650539-498227513/main.c  (unchanged)
-            native, from 1 file
-cc        + ./.cidery/emela-295650539-498227513/main  (new)
-            cc -std=c11 -O2 ... -o main main.c emela_runtime.c ... -lm
-run       $ ./.cidery/emela-295650539-498227513/main
-            prints what the program wrote, and ends with its exit code
+   app
+|> emela       = main.c          unchanged, native, from 1 file
+|> cc          ~ main            changed
+                 ./.cidery/emela-295650539-498227513/main
+                 cc -std=c11 -O2 ... -o main main.c emela_runtime.c ... -lm
+|> run         $ main
+                 ./.cidery/emela-295650539-498227513/main
+|> show          prints what the program wrote, and ends with its exit code
 ```
 
 `+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run.
@@ -110,6 +118,23 @@ run       $ ./.cidery/emela-295650539-498227513/main
 Only the Emela compiler runs in a plan, and it writes to `.cidery`: the steps after it depend on
 what it gives. So a plan finds the errors of the program, and a C compiler or a bundler that is not
 installed. What a program would write is not known, and is empty in a plan.
+
+## Output
+
+Standard output has only the result of a pipeline, so `$(emela run src/bundle.emel)` is the path of
+the bundle. What happens on the way goes to standard error:
+
+```
+   app
+|> emela       ✓ main.mjs        js, from 1 file
+|> rolldown    = bundle.mjs      unchanged
+```
+
+A step has the form that it has in the code: `✓` has made its file, `=` had nothing to do, `$` starts
+a program, and `✗` has failed.
+
+Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
+`FORCE_COLOR=1` on. `with Tools, Silent { ... }` takes the lines on standard error away.
 
 ## What runs again
 
@@ -128,13 +153,16 @@ wrote; a change of the source that does not change the output, such as a comment
 
 | Module | Steps | Effect | Handlers |
 |---|---|---|---|
-| `Workspace` | `source` | `Workspace` | `LocalWorkspace` |
+| `Source` | `source` | | |
+| `Workspace` | | `Workspace`, which opens artifacts | `LocalWorkspace` |
 | `Compiler` | `emela_check`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` | `Compiler` | `EmelaCompiler` |
 | `CCompile` | `cc` | `CCompile` | `Cc` |
 | `JsBundle` | `bundle` | `JsBundle` | `Rolldown`, `Esbuild` |
 | `Launch` | `node`, `exec`, `wasmtime` | `Launch` | `Hosts` |
-| `Report` | `show`, `show_path` | `Report`, for the warnings | `ReportToStderr`, `Silent` |
+| `Report` | `show`, `show_path` | | |
 | `TestReport` | `read_tests`, `show_tests` | | |
+| `Progress` | | `Progress`, for the warnings and what happens on the way | `ProgressToStderr`, `Silent` |
+| `Terminal` | | `Terminal`, whether people see the output | `SystemTerminal`, `StdoutInk` |
 | `Runner` | | `Runner`, which starts the programs of the other steps | `RunOrPlan` |
 
 A step is a fn over an effect, and a tool is a handler of the effect. `Tools` is a layer with a

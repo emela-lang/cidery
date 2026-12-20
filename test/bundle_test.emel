@@ -8,9 +8,12 @@ import Std.Process.{StdoutText, TestStdout}
 import Std.State.{State}
 
 import JsBundle.{Esbuild, JsBundle, Rolldown, bundle}
+import Blush.{Plain}
+import Progress.{Silent}
 import Runner.{RunOrPlan, Runner}
-import RunnerTest.{Arguments}
-import Workspace.{LocalWorkspace, StepFailed, Workspace, source}
+import RunnerTest.{Arguments, Stopped}
+import Source.{source}
+import Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## Records each request and answers with `output`.
 handler Answer(output: Output): Command {
@@ -48,7 +51,15 @@ fn observe(
   (((result, received), _), _) = State.run(TestFiles(files: [], directories: []), || {
     State.run(StdoutText(text: ""), || {
       State.run([], || {
-        with TestFileSystem, Arguments(list: []), TestStdout, Answer(output:) {
+        with (
+          TestFileSystem,
+          Arguments(list: []),
+          Plain,
+          Stopped,
+          Silent,
+          TestStdout,
+          Answer(output:),
+        ) {
           with LocalWorkspace(root: "out"), RunOrPlan { body() }
         }
       })
@@ -58,7 +69,7 @@ fn observe(
 }
 
 ## The path of the bundle, or what the step failed with.
-fn outcome() -> String uses { JsBundle, Workspace } {
+fn outcome() -> String uses { JsBundle, Runner, Workspace } {
   ws <- Workspace
   (|| ws.locate(source("in/main.mjs") |> bundle))() escape {
     StepFailed(step:, message:) -> "#{step}: #{message}"

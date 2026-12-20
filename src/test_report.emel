@@ -6,6 +6,8 @@ import Std.Dynamic.{Decode, DecodeError}
 import Std.Json.{SyntaxError}
 import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
 
+import Blush.{Ink, Plain, bold, green, red}
+
 import Compiler.{TestPlan}
 import Report
 import Runner.{Runner}
@@ -26,11 +28,12 @@ pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {
 }
 
 ## Prints `report` as `emela test --reporter plain` does. The exit code tells whether all passed.
-pub fn show_tests(report: TestReport) -> ExitCode uses { Runner } {
+pub fn show_tests(report: TestReport) -> ExitCode uses { Ink, Runner } {
   runner <- Runner
-  runner.last("prints the results of the tests, and fails if one failed", || {
+  text = render(report)
+  runner.last("show_tests", "prints the results of the tests, and fails if one failed", || {
     out <- Stdout
-    out.print(plain(report))
+    out.print(text)
     if passed(report) { EXIT_SUCCESS } else { EXIT_FAILURE }
   })
 }
@@ -69,6 +72,11 @@ pub fn passed(report: TestReport) -> Bool {
 
 ## The text of `emela test --reporter plain`.
 pub fn plain(report: TestReport) -> String {
+  with Plain { render(report) }
+}
+
+## `plain` with styles.
+pub fn render(report: TestReport) -> String uses { Ink } {
   results = results(report)
   failures = failures(report)
   count = results.length()
@@ -83,21 +91,27 @@ pub fn plain(report: TestReport) -> String {
     entry match {
       Wrote(text) -> text
       Finished(TestResult(name:, outcome:)) -> {
-        "test #{name} ... #{if outcome == Passed { "ok" } else { "FAILED" }}\n"
+        "test #{name} ... #{verdict(outcome == Passed)}\n"
       }
     }
   })
   details = if failures.length() == 0 {
     ""
   } else {
-    each = failures.map(|result| "\n---- #{result.name} ----\n#{detail(result.outcome)}\n")
+    each = failures.map(
+      |result| "\n#{bold("---- #{result.name} ----")}\n#{detail(result.outcome)}\n",
+    )
     names = failures.map(|result| "    #{result.name}\n")
     "\nfailures:\n#{each.join("")}\nfailures:\n#{names.join("")}"
   }
-  status = if failures.length() == 0 { "ok" } else { "FAILED" }
+  status = verdict(failures.length() == 0) |> bold
   passed = "#{results.length() - failures.length()} passed"
   summary = "#{passed}; #{failures.length()} failed; #{report.filtered_out} filtered out"
   "running #{count} test#{plural}\n#{body.join("")}#{details}\ntest result: #{status}. #{summary}\n"
+}
+
+fn verdict(passed: Bool) -> String uses { Ink } {
+  if passed { green("ok") } else { red("FAILED") }
 }
 
 fn detail(outcome: Outcome) -> String {

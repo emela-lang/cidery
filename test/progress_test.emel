@@ -1,0 +1,54 @@
+# What people see of a step.
+
+import Std.Bytes
+import Std.Command.{Exited, Output}
+
+import Blush
+import Blush.{Colored, Plain}
+
+import Compiler.{TestPlan}
+import Progress.{Broken, Done, Kept, Started, detail_line, file_name, source_line, step_line}
+import TestReport
+
+@test
+fn a_line_has_the_form_of_the_code() {
+  with Plain {
+    assert source_line("app") == "   app"
+    assert step_line(Done, "cc", "main", "1.2s") == "|> cc          ✓ main            1.2s"
+    assert step_line(Kept, "cc", "main", "unchanged")
+      == "|> cc          = main            unchanged"
+    assert step_line(Started, "run", "node a", "") == "|> run         $ node a"
+    assert step_line(Broken, "cc", "main", "") == "|> cc          ✗ main"
+    assert detail_line("cc -O2") == "                 cc -O2"
+  }
+}
+
+@test
+fn styles_do_not_change_the_text() {
+  line = with Plain { step_line(Done, "cc", "main", "1.2s") }
+  with Colored {
+    styled = step_line(Done, "cc", "main", "1.2s")
+    assert styled != line
+    assert Blush.strip(styled) == line
+  }
+}
+
+@test
+fn a_file_is_shown_by_its_name() {
+  assert ["./a/b.c", "b.c"].map(file_name) == ["b.c", "b.c"]
+}
+
+@test
+fn the_results_of_tests_are_the_same_with_styles() {
+  text = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"error\",\"message\":\"m\"}\n"
+  output = Output(
+    status: Exited(code: 1),
+    stdout: Bytes.encode_utf8(text),
+    stderr: Bytes.encode_utf8(""),
+  )
+  plan = TestPlan(names: ["a"], filtered_out: 0, event_prefix: "@@")
+  report = TestReport.read_tests(output, plan)
+  styled = with Colored { TestReport.render(report) }
+  assert styled != TestReport.plain(report)
+  assert Blush.strip(styled) == TestReport.plain(report)
+}

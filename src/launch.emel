@@ -4,6 +4,7 @@
 import Std.Command
 import Std.Command.{Output}
 
+import Progress.{file_name}
 import Runner.{Runner}
 import Workspace.{Artifact, StepFailed, Workspace}
 
@@ -40,20 +41,26 @@ pub handler Hosts(js: String, wasmtime: String): Launch {
   suspend fn js(entry, args, resume) {
     ws <- Workspace
     runner <- Runner
-    resume(runner.run("run", Command.new(self.js, [ws.locate(entry), ..args])))
+    path = ws.locate(entry)
+    what = [self.js, file_name(path), ..args].join(" ")
+    resume(runner.run("run", Command.new(self.js, [path, ..args]), what))
   }
 
   suspend fn executable(file, args, resume) {
     ws <- Workspace
     runner <- Runner
-    resume(runner.run("run", Command.new(ws.locate(file), args)))
+    path = ws.locate(file)
+    what = [file_name(path), ..args].join(" ")
+    resume(runner.run("run", Command.new(path, args), what))
   }
 
   suspend fn component(file, args, resume) {
     ws <- Workspace
     runner <- Runner
     # The program sees the working directory, as on the other hosts.
-    flags = ["run", "-S", "p3=y", "--dir", ".", ws.locate(file), ..args]
-    resume(runner.run("run", Command.new(self.wasmtime, flags)))
+    path = ws.locate(file)
+    flags = ["run", "-S", "p3=y", "--dir", ".", path, ..args]
+    what = [self.wasmtime, file_name(path), ..args].join(" ")
+    resume(runner.run("run", Command.new(self.wasmtime, flags), what))
   }
 }

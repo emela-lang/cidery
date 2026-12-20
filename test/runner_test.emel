@@ -1,12 +1,16 @@
 # When a tool runs again, and what a plan shows.
 
 import Std.Bytes
+import Std.Clock.{Clock}
+import Std.Instant
 import Std.Command
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Process.{Args, EXIT_FAILURE, StdoutText, TestStdout}
 import Std.State.{State}
 
+import Blush.{Plain}
+import Progress.{Silent}
 import Runner.{RunOrPlan, Runner}
 import Workspace.{LocalWorkspace, StepFailed, Workspace}
 
@@ -17,6 +21,13 @@ pub handler Arguments(list: List[String]): Args {
   fn get(index) { self.list.get(index) }
 
   fn list() { self.list }
+}
+
+## A clock on which no time passes.
+pub handler Stopped: Clock {
+  suspend fn sleep(_ms, resume) { resume(()) }
+
+  fn now() { Instant.from_unix_milliseconds(0) }
 }
 
 ## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
@@ -57,7 +68,16 @@ fn observe(
 ## Makes `o/x` with `arg`, out of an input with the identity `id`.
 fn make(args: List[String], version: String, arg: String, id: Option[String]) -> ()
   uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
-  with TestStdout, Arguments(list: args), Maker(version:), LocalWorkspace(root: "o"), RunOrPlan {
+  with (
+    TestStdout,
+    Arguments(list: args),
+    Plain,
+    Stopped,
+    Silent,
+    Maker(version:),
+    LocalWorkspace(root: "o"),
+    RunOrPlan,
+  ) {
     ws <- Workspace
     runner <- Runner
     request = Command.new("tool", [arg, "./o/x"])
@@ -133,15 +153,16 @@ fn a_plan_tells_what_a_run_would_do() {
     ],
   )
   assert ran == ["a ./o/x"]
-  new = "tool      + ./o/x  (new)\n            tool a ./o/x\n"
-  assert text
-    == "#{new}#{new}tool      = ./o/x  (unchanged)\ntool      ~ ./o/x  (changed)\n            tool a ./o/x\n"
+  new = "|> tool        + x               new\n                 tool a ./o/x\n"
+  kept = "|> tool        = x               unchanged\n"
+  changed = "|> tool        ~ x               changed\n                 tool a ./o/x\n"
+  assert text == "#{new}#{new}#{kept}#{changed}"
 }
 
 @test
 fn a_plan_tells_what_is_always_made() {
   (_, text) = observe([|| build("a", None), || plan("a", None)])
-  assert text == "tool      ~ ./o/x  (always made)\n            tool a ./o/x\n"
+  assert text == "|> tool        ~ x               always made\n                 tool a ./o/x\n"
 }
 
 @test
@@ -149,15 +170,23 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
   (_, text) = observe(
     [
       || {
-        with TestStdout, Arguments(list: ["plan"]), Maker(version: "1"), LocalWorkspace(root: "o") {
+        with (
+          TestStdout,
+          Arguments(list: ["plan"]),
+          Plain,
+          Stopped,
+          Silent,
+          Maker(version: "1"),
+          LocalWorkspace(root: "o"),
+        ) {
           with RunOrPlan {
             runner <- Runner
-            code = runner.last("prints it", || EXIT_FAILURE)
+            code = runner.last("show", "prints it", || EXIT_FAILURE)
             assert code != EXIT_FAILURE
           }
         }
       },
     ],
   )
-  assert text == "            prints it\n"
+  assert text == "|> show          prints it\n"
 }
