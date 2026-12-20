@@ -1,13 +1,13 @@
 # `bundle.emel` with another bundler.
 
-import Cidery.Compiler.{emela_js}
-import Cidery.JsBundle.{Esbuild, bundle}
+import Cidery.Emela.{Emela, emela_js}
+import Cidery.Local.{Local}
 import Cidery.Report.{show_path}
 import Cidery.Source.{source}
-import Cidery.Tools.{Tools}
+import CideryJs.Bundler.{Esbuild, bundle}
 
 fn main() {
-  with Tools, Esbuild(program: "esbuild", minify: True, args: []) {
+  with Local, Emela, Esbuild {
     source("app") |> emela_js |> bundle |> show_path
   }
 }

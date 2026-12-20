@@ -1,0 +1,75 @@
+# For the tests of plugins: pipelines whose programs do not start.
+
+import Std.Bytes
+import Std.Clock.{Clock}
+import Std.Command.{Command, Exited, Output, Request}
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
+import Std.Instant
+import Std.Process.{Args, StdoutText, TestStdout}
+import Std.State.{State}
+
+import Blush.{Plain}
+
+import Progress.{Progress, Silent}
+import Runner.{RunOrPlan, Runner}
+import Workspace.{LocalWorkspace, Workspace}
+
+## What a pipeline did. `commands` are the command lines, in order.
+pub type Seen(result: String, commands: List[String], printed: String) derive Eq, Show
+
+## Runs `body` with `answers`, the name of each program and how it ends, in place of the programs, on
+## the files `files`, which are paths and texts. A program without an answer ends with exit code 0
+## and writes nothing. With `args` `["plan"]` it is a plan.
+pub fn observe(
+  args: List[String],
+  files: List[(String, String)],
+  answers: List[(String, Output)],
+  body: fn() -> String uses { FileSystem, Progress, Runner, Workspace },
+) -> Seen {
+  (((result, commands), printed), _) = State.run(TestFiles(files:, directories: ["."]), || {
+    State.run(StdoutText(text: ""), || {
+      State.run([], || {
+        with TestFileSystem, Arguments(list: args), Stopped, TestStdout, Plain, Silent {
+          with Answering(answers:), LocalWorkspace(root: "out"), RunOrPlan { body() }
+        }
+      })
+    })
+  })
+  Seen(result:, commands:, printed: printed.text)
+}
+
+## How a program ended, with an exit code and what it wrote to standard output and standard error.
+pub fn exited(code: Int, stdout: String, stderr: String) -> Output {
+  Output(
+    status: Exited(code:),
+    stdout: Bytes.encode_utf8(stdout),
+    stderr: Bytes.encode_utf8(stderr),
+  )
+}
+
+## The arguments of the program.
+pub handler Arguments(list: List[String]): Args {
+  init(list: List[String]) { Self(list:) }
+
+  fn get(index) { self.list.get(index) }
+
+  fn list() { self.list }
+}
+
+## A clock on which no time passes.
+pub handler Stopped: Clock {
+  suspend fn sleep(_ms, resume) { resume(()) }
+
+  fn now() { Instant.from_unix_milliseconds(0) }
+}
+
+handler Answering(answers: List[(String, Output)]): Command {
+  init(answers: List[(String, Output)]) { Self(answers:) }
+
+  suspend fn run(request, resume) {
+    st <- State[List[String]]
+    st.update(|received| received.append([[request.program, ..request.args].join(" ")]))
+    found = self.answers.find(|(program, _)| program == request.program)
+    resume(found.map(|(_, output)| output).or(exited(0, "", "")))
+  }
+}

@@ -1,12 +1,14 @@
 # Runs the app as an executable.
 
-import Cidery.CCompile.{cc}
-import Cidery.Compiler.{emela_c}
-import Cidery.Launch.{exec}
+import Cidery.CCompile.{Cc, cc}
+import Cidery.Emela.{Emela, emela_c}
+import Cidery.Exec.{exec}
+import Cidery.Local.{Local}
 import Cidery.Report.{show}
 import Cidery.Source.{source}
-import Cidery.Tools.{Tools}
 
 fn main() {
-  with Tools { source("app") |> emela_c |> cc |> exec([]) |> show }
+  with Local, Emela, Cc {
+    source("app") |> emela_c |> cc |> exec([]) |> show
+  }
 }

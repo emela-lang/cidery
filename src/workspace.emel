@@ -14,7 +14,9 @@ import Std.Path
 ##
 ## `id` tells what is in it: two artifacts with the same `id` have the same contents. It is None for
 ## a file that no step made, because nothing tells what a tool reads besides it.
-pub opaque type Artifact(path: String, id: Option[String])
+##
+## `needs` are the packages that a JS module imports and that no step has provided yet.
+pub opaque type Artifact(path: String, id: Option[String], needs: List[String])
 
 ## A step of a pipeline could not make its artifact. `step` is the name of the tool, and `message` is
 ## for people.
@@ -33,8 +35,8 @@ pub effect Workspace {
   ## build. Does not look whether it exists.
   fn artifact(path: String) -> Artifact
   ## The artifact that a step made at `path`.
-  fn made(path: String, id: Option[String]) -> Artifact
-  ## The `id` of an artifact.
+  fn made(path: String, id: Option[String], needs: List[String]) -> Artifact
+  ## The `id` of an artifact. None while it needs a package, whose contents nothing tells.
   fn identity(artifact: Artifact) -> Option[String]
   ## The path of an artifact.
   fn locate(artifact: Artifact) -> String
@@ -48,11 +50,11 @@ pub effect Workspace {
 pub handler LocalWorkspace(root: String): Workspace {
   init(root: String) { Self(root:) }
 
-  fn artifact(path) { Artifact(path: explicit(path), id: None) }
+  fn artifact(path) { Artifact(path: explicit(path), id: None, needs: []) }
 
-  fn made(path, id) { Artifact(path: explicit(path), id:) }
+  fn made(path, id, needs) { Artifact(path: explicit(path), id:, needs:) }
 
-  fn identity(artifact) { artifact.id }
+  fn identity(artifact) { if artifact.needs == [] { artifact.id } else { None } }
 
   fn locate(artifact) { artifact.path }
 
@@ -66,6 +68,32 @@ pub handler LocalWorkspace(root: String): Workspace {
     }
     resume(dir)
   }
+}
+
+## The artifact of the text file at `path`, which tells by its contents whether it has changed. For
+## a file that reads no other.
+pub fn text_artifact(step: String, path: String) -> Artifact
+  fails StepFailed
+  uses { FileSystem, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  text = fs.read_text(path) escape { _ -> fail StepFailed(step:, message: "cannot read `#{path}`") }
+  ws.made(path, Some(digest([text])), [])
+}
+
+## Tells what is in the file of `artifact` itself, whether or not its packages are provided.
+pub fn own_id(artifact: Artifact) -> Option[String] {
+  artifact.id
+}
+
+## `entry`, whose package `name` is `module`.
+pub fn provided(entry: Artifact, name: String, module: Artifact) -> Artifact {
+  id = (entry.id, module.id) match {
+    (Some(entry), Some(module)) -> Some(digest([name, entry, module]))
+    _                           -> None
+  }
+  needs = entry.needs.filter(|needed| needed != name).append(module.needs)
+  Artifact(path: entry.path, id:, needs:)
 }
 
 ## Puts `./` in front of a relative path. Tools read `a/b.mjs` as the name of a package, and a path

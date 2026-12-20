@@ -2,38 +2,68 @@
 
 Build pipelines as [Emela](https://github.com/emela-lang/emela) programs.
 
-A pipeline is a file: a program whose `main` is a chain of steps.
+A pipeline is a file: a program whose `main` is a chain of steps. The steps come from plugins, and
+the `with` names the ones to use.
 
 ```emela
-import Cidery.Compiler.{emela_js}
-import Cidery.JsBundle.{bundle}
+import Cidery.Emela.{Emela, emela_js}
+import Cidery.Local.{Local}
 import Cidery.Report.{show_path}
 import Cidery.Source.{source}
-import Cidery.Tools.{Tools}
+import CideryJs.Bundler.{Rolldown, bundle}
 
 fn main() {
-  with Tools { source("app") |> emela_js |> bundle |> show_path }
+  with Local, Emela, Rolldown { source("app") |> emela_js |> bundle |> show_path }
 }
 ```
 
-`emela run src/bundle.emel` runs it. Other chains, each a file in `examples/pipelines`:
+`emela run src/bundle.emel` runs it. With `Esbuild` in place of `Rolldown`, the chain stays the same.
+
+Compilers of different languages work together. With
+[cidery-mbt](https://github.com/Allianaab2m/cidery-mbt), this gives a program of Emela a function of
+MoonBit, and makes one file of both:
 
 ```emela
-source("app") |> emela_check
-source("app") |> emela_js |> bundle |> node([]) |> show
-source("app") |> emela_c |> cc |> exec([]) |> show
-source("app") |> emela_wasm |> wasmtime([]) |> show
+with Local, Emela, MoonBit, Rolldown, Node {
+  greet = source("greet") |> moonbit_js
+  source("app") |> emela_js |> with_module("greet", greet) |> bundle |> run_js([]) |> show
+}
 ```
 
-The program that runs tests comes with the plan of the tests, which the last steps need:
+A step takes what the one before it gives, so `emela_js |> cc` is a type error. `examples/pipelines`
+has a file for each target, for another bundler and for tests.
 
-```emela
-tests = source("app") |> emela_c_tests
-tests.program |> cc |> exec([]) |> read_tests(tests.plan) |> show_tests
-```
+## Plugins
 
-`emela_c` gives the command line of a C compiler, and `cc` takes one, so `emela_js |> cc` is a type
-error.
+These come with Cidery, as modules:
+
+| Module | `with` | Steps | Needs on PATH |
+|---|---|---|---|
+| `Cidery.Emela` | `Emela` | `emela_check`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests` of `Cidery.Emela.TestReport` | `emela` |
+| `Cidery.CCompile` | `Cc` | `cc` | `cc` |
+| `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
+
+The others are Pomes of their own, in the `Pome.toml` of your pipelines next to Cidery:
+
+| Pome | Module | `with` | Steps |
+|---|---|---|---|
+| [cidery-js](https://github.com/emela-lang/cidery-js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
+| | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
+| | `CideryJs.Modules` | | `with_module` |
+| [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_js` |
+
+Each has a handler for other options, such as `RolldownCli(program:, minify:, args:)` in place of
+`Rolldown`. `Emela` has no privilege: it uses the rest of Cidery as a plugin in another Pome does.
+
+There are two kinds:
+
+- A plugin that fills a **role** brings a handler. The role is an effect with its step, such as
+  `Bundler` (`bundle`) and `JsHost` (`run_js`) of cidery-js, and `CCompile` (`cc`) and `WasmHost`
+  (`run_wasm`) of Cidery. Plugins for the same role replace each other, and a pipeline uses one
+- A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
+  the same pipeline
+
+Cidery has the steps that need no tool: `source`, `exec`, `show`, `show_path`.
 
 ## Start
 
@@ -64,9 +94,8 @@ my-app/
     src/bundle.emel
 ```
 
-`build/Pome.toml` points to clones of this repository and of
-[Blush](https://github.com/emela-lang/blush), which styles the output, as paths from `build/`.
-`[external]` allows Cidery to ask whether the output is a terminal:
+Until there is a release, `[replace]` in `build/Pome.toml` points to clones of this repository, of cidery-js and of [Blush](https://github.com/emela-lang/blush), which styles
+the output. `[external]` allows Cidery to ask whether the output is a terminal:
 
 ```toml
 [pome]
@@ -76,10 +105,12 @@ emela = "0.29.2"
 
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
+"github.com/emela-lang/cidery-js" = "v0.1.0"
 
 [replace]
-"github.com/emela-lang/cidery" = { path = "../../cidery" }
 "github.com/emela-lang/blush" = { path = "../../blush" }
+"github.com/emela-lang/cidery" = { path = "../../cidery" }
+"github.com/emela-lang/cidery-js" = { path = "../../cidery-js" }
 
 [external]
 allow = ["github.com/emela-lang/cidery"]
@@ -94,8 +125,7 @@ emela run build/src/bundle.emel            # prints the path of the bundle
 emela run build/src/bundle.emel -- plan    # shows what it would do
 ```
 
-The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS and native. The
-tools are the ones on your PATH: Cidery does not fetch them.
+The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS and native.
 
 ## Plan
 
@@ -115,7 +145,7 @@ $ emela run src/run_native.emel -- plan
 
 `+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run.
 
-Only the Emela compiler runs in a plan, and it writes to `.cidery`: the steps after it depend on
+Only the compilers run in a plan, and they write to `.cidery`: the steps after it depend on
 what it gives. So a plan finds the errors of the program, and a C compiler or a bundler that is not
 installed. What a program would write is not known, and is empty in a plan.
 
@@ -134,7 +164,7 @@ A step has the form that it has in the code: `✓` has made its file, `=` had no
 a program, and `✗` has failed.
 
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
-`FORCE_COLOR=1` on. `with Tools, Silent { ... }` takes the lines on standard error away.
+`FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
 
 ## What runs again
 
@@ -142,49 +172,40 @@ Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=
 (`--version`) are the same as the last time. The compiler always runs, and gives a digest of what it
 wrote; a change of the source that does not change the output, such as a comment, stops there.
 
-- A program with host files of its own (`@external` with a file or a package) has no digest, because
-  they may read any file. Its later steps always run
-- So do the steps after a `source` that is not compiled by `emela`
+- A program of Emela with host files of its own (`@external` with a file) has no digest, because they
+  may read any file. Its later steps always run
+- So they do after a program that imports a package, until `with_module` provides it, and after a
+  `source` that is not compiled
 - The files that the arguments of a handler name (`--config`), the system headers and the libraries
   are not looked at, and neither is a change made by hand in `.cidery`. Delete `.cidery` to make
   everything again
 
-## Steps
+## Writing a plugin
 
-| Module | Steps | Effect | Handlers |
-|---|---|---|---|
-| `Source` | `source` | | |
-| `Workspace` | | `Workspace`, which opens artifacts | `LocalWorkspace` |
-| `Compiler` | `emela_check`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` | `Compiler` | `EmelaCompiler` |
-| `CCompile` | `cc` | `CCompile` | `Cc` |
-| `JsBundle` | `bundle` | `JsBundle` | `Rolldown`, `Esbuild` |
-| `Launch` | `node`, `exec`, `wasmtime` | `Launch` | `Hosts` |
-| `Report` | `show`, `show_path` | | |
-| `TestReport` | `read_tests`, `show_tests` | | |
-| `Progress` | | `Progress`, for the warnings and what happens on the way | `ProgressToStderr`, `Silent` |
-| `Terminal` | | `Terminal`, whether people see the output | `SystemTerminal`, `StdoutInk` |
-| `Runner` | | `Runner`, which starts the programs of the other steps | `RunOrPlan` |
+A plugin is a Pome, in any repository. By convention its name is `cidery-<tool>`, which makes the
+import `Cidery<Tool>`. [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) adds a language in one
+file, and `src/host.emel` of cidery-js has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
+handler that runs the tool, and a layer with the usual options.
 
-A step is a fn over an effect, and a tool is a handler of the effect. `Tools` is a layer with a
-handler for each. To use another tool, write its handler after the layer; the chain does not change:
+The handler does not start the tool itself. It asks `Runner`, which plans, caches, shows the step and
+turns a failure into `StepFailed`:
 
-```emela
-with Tools, Esbuild(program: "esbuild", minify: True, args: []) {
-  source("app") |> emela_js |> bundle |> show_path
-}
-```
+| `Runner` | For |
+|---|---|
+| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the artifacts that it reads |
+| `build(step, request)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
+| `compiled(step, artifact, about)` | Shows what the compiler made |
+| `run(step, request, what)` | A program that runs for its output |
 
-A pipeline that fails ends with exit code 1 and says why. `show` and `show_tests` give the exit code
-of the program and of the tests.
+`Workspace` opens artifacts (`locate`) and gives a directory for the output (`output`). A compiler
+returns `ws.made(path, id, needs)`, where `id` tells what is in the output, or `text_artifact(step,
+path)`, which makes it from the contents. The steps after it are cached by `id`.
 
-## Adding a tool
+`Cidery.Testing` has `observe`, which runs a pipeline without starting a program and gives the command
+lines. See `test/cc_test.emel`.
 
-Write a handler of the effect of the step. `Workspace` opens artifacts and gives a directory for
-the output, and `Runner.make` starts a program, or plans it, and turns its failure into
-`StepFailed`. Give it every artifact that the program reads. See `src/js_bundle.emel`.
-
-`Artifact` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses`
-cannot look at what a step made.
+`Artifact` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses` cannot
+look at what a step made.
 
 ## Known limits
 

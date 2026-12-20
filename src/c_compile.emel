@@ -1,27 +1,40 @@
-# The step that makes an executable out of the C sources of the Emela compiler.
+# The role of a C compiler, which makes an executable out of C sources that a compiler wrote, and the
+# one that fills it.
 
 import Std.Command
 import Std.Path
 
-import Compiler.{CUnit}
 import Runner.{Runner}
 import Workspace.{Artifact, StepFailed, Workspace}
 
-## Compiles and links what `emela_c` wrote. The artifact is the executable.
+## Compiles and links `unit`. The artifact is the executable.
 pub fn cc(unit: CUnit) -> Artifact fails StepFailed uses { CCompile } {
   compiler <- CCompile
   compiler.executable(unit)
 }
+
+## The command line of the C compiler, which runs in `dir`: `flags`, the executable to make, then
+## `sources` and `libs`. The sources are relative to `dir`, or absolute.
+pub type CUnit(
+  dir: Artifact,
+  flags: List[String],
+  sources: List[String],
+  libs: List[String],
+  executable: String,
+)
 
 pub effect CCompile {
   ## Compiles and links `unit`. The artifact is the executable.
   suspend fn executable(unit: CUnit) -> Artifact fails StepFailed
 }
 
+## `cc` from PATH.
+pub layer Cc { CcCli(program: "cc", args: []) }
+
 ## Runs a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script).
 ## `program` is its name on PATH or its path, and `args` come after the sources and the libraries,
 ## where they take precedence.
-pub handler Cc(program: String, args: List[String]): CCompile {
+pub handler CcCli(program: String, args: List[String]): CCompile {
   init(program: String, args: List[String]) { Self(program:, args:) }
 
   suspend fn executable(unit, resume) {

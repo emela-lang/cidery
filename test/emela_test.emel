@@ -1,0 +1,173 @@
+# What the steps make of the answers of `emela compiler`.
+
+import Std.Bytes
+import Std.Command.{Output, Signaled}
+
+import Blush
+import Blush.{Colored}
+import Progress.{Progress}
+import Runner.{Runner}
+import Source.{source}
+import Testing.{Seen, exited, observe}
+import Workspace.{StepFailed, Workspace}
+import Emela.{
+  CompileFailed,
+  EmelaCli,
+  EmelaCompile,
+  TestPlan,
+  emela_c,
+  emela_check,
+  emela_js,
+  emela_js_tests,
+}
+import Emela.TestReport
+import Emela.TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
+
+fn run(
+  answer: Output,
+  body: fn() -> String fails CompileFailed | StepFailed uses {
+    EmelaCompile,
+    Progress,
+    Runner,
+    Workspace,
+  },
+) -> Seen {
+  observe([], [("./o/main.mjs", "")], [("emela", answer)], || {
+    with EmelaCli(program: "emela", args: ["--filter=a"]) {
+      body() escape {
+        CompileFailed(diagnostics:, rendered:) -> "#{diagnostics.length()} #{rendered}"
+        StepFailed(step:, message:)            -> "#{step}: #{message}"
+      }
+    }
+  })
+}
+
+fn answer(output: String) -> Output {
+  exited(
+    0,
+    "{\"api\":2,\"ok\":true,\"diagnostics\":[],\"rendered\":\"\",\"sources\":[],\"output\":#{output}}",
+    "",
+  )
+}
+
+fn output_json(entry: String, packages: String, cc: String, tests: String) -> String {
+  place = "\"target\":\"t\",\"dir\":\"o\",\"entry\":\"#{entry}\",\"digest\":\"d\""
+  "{#{place},\"packages\":#{packages},\"cc\":#{cc},\"tests\":#{tests}}"
+}
+
+@test
+fn js_is_its_entry() {
+  seen = run(answer(output_json("main.mjs", "[]", "null", "null")), || {
+    ws <- Workspace
+    entry = source("app") |> emela_js
+    "#{ws.locate(entry)} #{ws.identity(entry)}"
+  })
+  assert seen.result == "./o/main.mjs Some(\"d\")"
+  assert seen.commands.map(|command| {
+    command.starts_with(
+      "emela compiler emit ./app --target js --require-main --filter=a --out-dir ",
+    )
+  })
+    == [True]
+}
+
+@test
+fn js_that_needs_a_package_is_not_known() {
+  seen = run(answer(output_json("main.mjs", "[\"greet\"]", "null", "null")), || {
+    ws <- Workspace
+    "#{ws.identity(source("app") |> emela_js)}"
+  })
+  assert seen.result == "None"
+}
+
+@test
+fn c_is_a_unit_for_a_c_compiler() {
+  cc = "{\"flags\":[\"-O2\"],\"sources\":[\"main.c\"],\"libs\":[\"-lm\"],\"executable\":\"main\"}"
+  seen = run(answer(output_json("main.c", "[]", cc, "null")), || {
+    unit = source("app") |> emela_c
+    [unit.flags, unit.sources, unit.libs, [unit.executable]] |> List.flatten |> List.join(" ")
+  })
+  assert seen.result == "-O2 main.c -lm main"
+}
+
+@test
+fn check_makes_nothing() {
+  seen = run(answer("null"), || {
+    source("app") |> emela_check
+    "ok"
+  })
+  assert seen.result == "ok"
+  assert seen.commands == ["emela compiler check ./app"]
+}
+
+@test
+fn errors_of_the_program_come_back() {
+  diagnostic = "{\"severity\":\"error\",\"code\":\"E2101\",\"message\":\"m\",\"location\":null,\"notes\":[]}"
+  text = "{\"api\":2,\"ok\":false,\"diagnostics\":[#{diagnostic}],\"rendered\":\"shown\",\"sources\":[],\"output\":null}"
+  seen = run(exited(1, text, ""), || {
+    source("app") |> emela_check
+    "ok"
+  })
+  assert seen.result == "1 shown"
+}
+
+@test
+fn an_answer_of_another_version_is_refused() {
+  seen = run(exited(0, "{\"api\":1}", ""), || {
+    source("app") |> emela_check
+    "ok"
+  })
+  assert seen.result
+    == "emela: cannot read the answer of `emela compiler`: its version is 1, and this reads 2"
+}
+
+@test
+fn the_plan_of_the_tests_comes_with_them() {
+  tests = "{\"names\":[\"a\"],\"filtered_out\":4,\"event_prefix\":\"@@\"}"
+  written = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"ok\"}\n"
+  seen = run(answer(output_json("main.mjs", "[]", "null", tests)), || {
+    tests = source("app") |> emela_js_tests
+    exited(0, written, "") |> read_tests(tests.plan) |> TestReport.plain
+  })
+  assert seen.result
+    == "running 1 test\ntest a ... ok\n\ntest result: ok. 1 passed; 0 failed; 4 filtered out\n"
+}
+
+const PLAN: TestPlan = TestPlan(names: ["a", "b", "c"], filtered_out: 0, event_prefix: "@@")
+
+@test
+fn a_program_that_ends_early_fails_the_test_it_was_in() {
+  text = "loose@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"ok\"}\n"
+  output = Output(
+    status: Signaled(signal: 11),
+    stdout: Bytes.encode_utf8(text),
+    stderr: Bytes.encode_utf8(""),
+  )
+  report = read_tests(output, PLAN)
+  assert TestReport.results(report)
+    == [
+      TestResult(name: "a", outcome: Passed),
+      TestResult(name: "b", outcome: Aborted(code: 139, not_run: 1)),
+    ]
+  assert !TestReport.passed(report)
+}
+
+@test
+fn a_failed_assert_has_its_place() {
+  text = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"defect\",\"message\":\"m\",\"location\":\"x:1:2\"}\n"
+  plan = TestPlan(names: ["a"], ..PLAN)
+  report = read_tests(exited(1, text, ""), plan)
+  assert TestReport.results(report)
+    == [TestResult(name: "a", outcome: Defect(message: "m", location: Some("x:1:2")))]
+}
+
+@test
+fn the_results_of_tests_are_the_same_with_styles() {
+  text = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"error\",\"message\":\"m\"}\n"
+  output = exited(1, text, "")
+  plan = TestPlan(names: ["a"], filtered_out: 0, event_prefix: "@@")
+  report = TestReport.read_tests(output, plan)
+  styled = with Colored { TestReport.render(report) }
+  assert styled != TestReport.plain(report)
+  assert Blush.strip(styled) == TestReport.plain(report)
+}

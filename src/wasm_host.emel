@@ -1,0 +1,37 @@
+# The role of a WASM host, which runs a component of WASI 0.3, and the one that fills it.
+
+import Std.Command
+import Std.Command.{Output}
+
+import Progress.{file_name}
+import Runner.{Runner}
+import Workspace.{Artifact, StepFailed, Workspace}
+
+## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
+## the step: the code is in the Output. Its standard input is empty.
+pub fn run_wasm(entry: Artifact, args: List[String]) -> Output fails StepFailed uses { WasmHost } {
+  host <- WasmHost
+  host.run(entry, args)
+}
+
+pub effect WasmHost {
+  suspend fn run(entry: Artifact, args: List[String]) -> Output fails StepFailed
+}
+
+## `wasmtime` from PATH.
+pub layer Wasmtime { WasmtimeCli(program: "wasmtime", args: []) }
+
+## Runs Wasmtime 49 or later, with the flags `args`. The program sees the working directory, as on
+## the other hosts.
+pub handler WasmtimeCli(program: String, args: List[String]): WasmHost {
+  init(program: String, args: List[String]) { Self(program:, args:) }
+
+  suspend fn run(entry, args, resume) {
+    ws <- Workspace
+    runner <- Runner
+    path = ws.locate(entry)
+    flags = List.flatten([["run", "-S", "p3=y", "--dir", "."], self.args, [path], args])
+    what = [self.program, file_name(path), ..args].join(" ")
+    resume(runner.run("run", Command.new(self.program, flags), what))
+  }
+}

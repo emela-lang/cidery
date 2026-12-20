@@ -1,14 +1,14 @@
 # Runs the tests of the app as an executable.
 
-import Cidery.CCompile.{cc}
-import Cidery.Compiler.{emela_c_tests}
-import Cidery.Launch.{exec}
-import Cidery.TestReport.{read_tests, show_tests}
+import Cidery.CCompile.{Cc, cc}
+import Cidery.Emela.TestReport.{read_tests, show_tests}
+import Cidery.Emela.{Emela, emela_c_tests}
+import Cidery.Exec.{exec}
+import Cidery.Local.{Local}
 import Cidery.Source.{source}
-import Cidery.Tools.{Tools}
 
 fn main() {
-  with Tools {
+  with Local, Emela, Cc {
     tests = source("app") |> emela_c_tests
     tests.program |> cc |> exec([]) |> read_tests(tests.plan) |> show_tests
   }

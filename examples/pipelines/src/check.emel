@@ -1,9 +1,11 @@
 # Looks for errors in the app.
 
-import Cidery.Compiler.{emela_check}
+import Cidery.Emela.{Emela, emela_check}
+import Cidery.Local.{Local}
 import Cidery.Source.{source}
-import Cidery.Tools.{Tools}
 
 fn main() {
-  with Tools { source("app") |> emela_check }
+  with Local, Emela {
+    source("app") |> emela_check
+  }
 }

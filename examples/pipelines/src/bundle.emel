@@ -1,11 +1,13 @@
 # One minified JS file out of the app.
 
-import Cidery.Compiler.{emela_js}
-import Cidery.JsBundle.{bundle}
+import Cidery.Emela.{Emela, emela_js}
+import Cidery.Local.{Local}
 import Cidery.Report.{show_path}
 import Cidery.Source.{source}
-import Cidery.Tools.{Tools}
+import CideryJs.Bundler.{Rolldown, bundle}
 
 fn main() {
-  with Tools { source("app") |> emela_js |> bundle |> show_path }
+  with Local, Emela, Rolldown {
+    source("app") |> emela_js |> bundle |> show_path
+  }
 }

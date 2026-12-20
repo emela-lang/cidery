@@ -8,7 +8,7 @@ import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
 
 import Blush.{Ink, Plain, bold, green, red}
 
-import Compiler.{TestPlan}
+import Emela.{TestPlan}
 import Report
 import Runner.{Runner}
 

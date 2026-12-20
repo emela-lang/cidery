@@ -25,12 +25,18 @@ pub effect Runner {
   ## `inputs` or in `request`.
   suspend fn make(step: String, request: Request, inputs: List[Artifact], out: String) -> Artifact
     fails StepFailed
+  ## Runs `request`, in a plan as well. For a compiler, which finds out by itself what has changed,
+  ## and whose output the next steps need. Follow it with `compiled`.
+  suspend fn build(step: String, request: Request) -> () fails StepFailed
+  ## `build` for a compiler that answers on its standard output. An exit code other than 0 is not a
+  ## failure.
+  suspend fn ask(step: String, request: Request) -> Output fails StepFailed
   ## Runs `request` for what it writes to its standard streams. `what` is a short form of it.
   suspend fn run(step: String, request: Request, what: String) -> Output fails StepFailed
   ## The compiler has made `artifact`, in a plan as well. `about` describes it.
   suspend fn compiled(step: String, artifact: Artifact, about: String) -> () fails StepFailed
-  ## The compiler has found no errors, in a plan as well.
-  fn checked(step: String, about: String) -> ()
+  ## The step has done `what` without a program of its own, in a plan as well.
+  fn did(step: String, what: String, about: String) -> ()
   ## The end of a pipeline. `show` shows the result, and `about` stands for it in a plan.
   fn last(step: String, about: String, show: fn() -> ExitCode uses { Stdout }) -> ExitCode
 }
@@ -90,8 +96,21 @@ pub handler RunOrPlan(planning: Bool): Runner {
       remember(step, out, key)
       progress.step(Done, step, file_name(out), time(Instant.since(clock.now(), start)))
     }
-    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
+    resume(ws.made(out, key.map(|key| Workspace.digest([key])), []))
   }
+
+  suspend fn build(step, request, resume) {
+    Tool.run(step, request) escape {
+      StepFailed(step:, message:) -> {
+        progress <- Progress
+        progress.step(Broken, step, "does not compile", "")
+        fail StepFailed(step:, message:)
+      }
+    }
+    resume(())
+  }
+
+  suspend fn ask(step, request, resume) { resume(Tool.output(step, request)) }
 
   suspend fn run(step, request, what, resume) {
     if self.planning {
@@ -109,7 +128,7 @@ pub handler RunOrPlan(planning: Bool): Runner {
   suspend fn compiled(step, artifact, about, resume) {
     ws <- Workspace
     out = ws.locate(artifact)
-    key = ws.identity(artifact)
+    key = Workspace.own_id(artifact)
     if self.planning {
       show(step, change(out, key), out, about)
     } else {
@@ -120,12 +139,12 @@ pub handler RunOrPlan(planning: Bool): Runner {
     resume(())
   }
 
-  fn checked(step, about) {
+  fn did(step, what, about) {
     if self.planning {
-      print(Progress.step_line(Done, step, "no errors", about))
+      print(Progress.step_line(Done, step, what, about))
     } else {
       progress <- Progress
-      progress.step(Done, step, "no errors", about)
+      progress.step(Done, step, what, about)
     }
   }
 

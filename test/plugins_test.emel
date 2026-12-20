@@ -1,0 +1,19 @@
+# `Emela` uses Cidery as a plugin outside of this Pome does.
+
+import Std.FileSystem.{FileSystem}
+import Std.Process.{Process}
+
+@test
+fn no_module_imports_emela() {
+  with Process {
+    fs <- FileSystem
+    files = fs.list_directory("src") escape { _ -> panic("cannot list src") }
+    emel = files.filter(|file| file.ends_with(".emel"))
+    assert emel.any(|file| file == "emela.emel")
+    importing = emel.filter(|file| {
+      text = fs.read_text("src/#{file}") escape { _ -> panic("cannot read src/#{file}") }
+      text.split("\n").any(|line| line == "import Emela" || line.starts_with("import Emela."))
+    })
+    assert importing == []
+  }
+}

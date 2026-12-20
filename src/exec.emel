@@ -1,0 +1,19 @@
+# The step that runs an executable of this machine. It needs no tool, so it has no role.
+
+import Std.Command
+import Std.Command.{Output}
+
+import Progress.{file_name}
+import Runner.{Runner}
+import Workspace.{Artifact, StepFailed, Workspace}
+
+## Runs `file` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
+## the step: the code is in the Output. Its standard input is empty.
+pub fn exec(file: Artifact, args: List[String]) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  path = ws.locate(file)
+  runner.run("run", Command.new(path, args), [file_name(path), ..args].join(" "))
+}

@@ -1,34 +1,17 @@
 # When a tool runs again, and what a plan shows.
 
 import Std.Bytes
-import Std.Clock.{Clock}
-import Std.Instant
 import Std.Command
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
-import Std.Process.{Args, EXIT_FAILURE, StdoutText, TestStdout}
+import Std.Process.{EXIT_FAILURE, StdoutText, TestStdout}
 import Std.State.{State}
 
 import Blush.{Plain}
 import Progress.{Silent}
 import Runner.{RunOrPlan, Runner}
+import Testing.{Arguments, Stopped}
 import Workspace.{LocalWorkspace, StepFailed, Workspace}
-
-## The arguments of the program.
-pub handler Arguments(list: List[String]): Args {
-  init(list: List[String]) { Self(list:) }
-
-  fn get(index) { self.list.get(index) }
-
-  fn list() { self.list }
-}
-
-## A clock on which no time passes.
-pub handler Stopped: Clock {
-  suspend fn sleep(_ms, resume) { resume(()) }
-
-  fn now() { Instant.from_unix_milliseconds(0) }
-}
 
 ## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
 ## the arguments, except for `--version`.
@@ -81,7 +64,7 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     ws <- Workspace
     runner <- Runner
     request = Command.new("tool", [arg, "./o/x"])
-    (|| { _ = runner.make("tool", request, [ws.made("in", id)], "./o/x") })() escape {
+    (|| { _ = runner.make("tool", request, [ws.made("in", id, [])], "./o/x") })() escape {
       StepFailed(..) -> ()
     }
   }

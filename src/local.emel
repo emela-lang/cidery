@@ -1,0 +1,20 @@
+# What every pipeline on this machine needs. The tools come from plugins:
+#
+#     with Local, Emela, Rolldown { ... }
+
+import Std.Process.{Process}
+
+import Progress.{ProgressToStderr}
+import Runner.{RunOrPlan}
+import Terminal.{StdoutInk, SystemTerminal}
+import Workspace.{LocalWorkspace}
+
+## Runs the pipeline here, or plans it, and keeps what the steps make in `.cidery`.
+pub layer Local {
+  Process
+  SystemTerminal
+  StdoutInk
+  RunOrPlan
+  LocalWorkspace(root: ".cidery")
+  ProgressToStderr
+}
