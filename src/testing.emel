@@ -6,10 +6,12 @@ import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Instant
 import Std.Process.{Args, StdoutText, TestStdout}
+import Std.Queue.{Queue}
 import Std.State.{State}
 
 import Blush.{Plain}
 
+import Plan.{Node}
 import Progress.{Progress, Silent}
 import Runner.{RunOrPlan, Runner}
 import Workspace.{LocalWorkspace, Workspace}
@@ -30,7 +32,12 @@ pub fn observe(
     State.run(StdoutText(text: ""), || {
       State.run([], || {
         with TestFileSystem, Arguments(list: args), Stopped, TestStdout, Plain, Silent {
-          with Answering(answers:), LocalWorkspace(root: "out"), RunOrPlan { body() }
+          with (
+            Answering(answers:),
+            LocalWorkspace(root: "out"),
+            Queue[Node](capacity: 100),
+            RunOrPlan,
+          ) { body() }
         }
       })
     })

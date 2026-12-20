@@ -36,7 +36,7 @@ const USAGE: String = """
   Usage:
     cidery                      list the pipelines of this project
     cidery <name> [arguments]   run a pipeline
-    cidery plan <name>          show what a pipeline would do
+    cidery plan <name> [-v]     show what a pipeline would do, and with -v the commands
     cidery init [path]          make the first pipelines, with the clone of Cidery at path
     cidery install [tool ...]   get the tools of tools.toml, after adding tool or tool@version
 
@@ -58,6 +58,7 @@ pub fn parse(args: List[String]) -> Action {
     ["plan"]                               -> Wrong("which pipeline?")
     ["run"]                                -> Wrong("which pipeline?")
     ["plan", name]                         -> Start(name:, args: ["plan"])
+    ["plan", name, "-v"]                   -> Start(name:, args: ["plan", "-v"])
     ["plan", ..]                           -> Wrong("`plan` takes one pipeline")
     ["run", name, ..rest]                  -> Start(name:, args: rest)
     [flag, ..] where flag.starts_with("-") -> Wrong("unknown flag `#{flag}`")

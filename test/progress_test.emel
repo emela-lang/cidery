@@ -1,30 +1,29 @@
-# What people see of a step.
+# The log of a run.
 
 import Blush
 import Blush.{Colored, Plain}
 
-import Progress.{Broken, Done, Kept, Started, detail_line, file_name, source_line, step_line}
+import Progress.{Broken, Done, Kept, Started, file_name, line}
 
 @test
-fn a_line_has_the_form_of_the_code() {
+fn a_line_tells_what_is_made_out_of_what() {
   with Plain {
-    assert source_line("app") == "   app"
-    assert step_line(Done, "cc", "main", "1.2s") == "|> cc          ✓ main            1.2s"
-    assert step_line(Kept, "cc", "main", "unchanged")
-      == "|> cc          = main            unchanged"
-    assert step_line(Started, "run", "node a", "") == "|> run         $ node a"
-    assert step_line(Broken, "cc", "main", "") == "|> cc          ✗ main"
-    assert detail_line("cc -O2") == "                 cc -O2"
+    assert line(Done, "main", "main.c", "cc", "1.2s")
+      == "✓ main              ← main.c        cc           1.2s"
+    assert line(Kept, "main", "main.c", "cc", "unchanged")
+      == "= main              ← main.c        cc           unchanged"
+    assert line(Started, "a.mjs", "", "node", "") == "$ a.mjs                             node"
+    assert line(Broken, "main", "main.c", "cc", "") == "✗ main              ← main.c        cc"
   }
 }
 
 @test
 fn styles_do_not_change_the_text() {
-  line = with Plain { step_line(Done, "cc", "main", "1.2s") }
+  plain = with Plain { line(Done, "main", "main.c", "cc", "1.2s") }
   with Colored {
-    styled = step_line(Done, "cc", "main", "1.2s")
-    assert styled != line
-    assert Blush.strip(styled) == line
+    styled = line(Done, "main", "main.c", "cc", "1.2s")
+    assert styled != plain
+    assert Blush.strip(styled) == plain
   }
 }
 

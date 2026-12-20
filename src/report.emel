@@ -13,7 +13,7 @@ pub fn show_path[A: Artifact](artifact: A) -> ExitCode uses { Runner, Workspace 
   ws <- Workspace
   runner <- Runner
   path = ws.locate(Artifact.file(artifact))
-  runner.last("show_path", "prints the path of the result", || {
+  runner.last(|| {
     out <- Stdout
     out.print_line(path)
     EXIT_SUCCESS
@@ -25,7 +25,7 @@ pub fn show(output: Output) -> ExitCode uses { Runner, Stderr } {
   runner <- Runner
   err <- Stderr
   err.print(text(output.stderr))
-  runner.last("show", "prints what the program wrote, and ends with its exit code", || {
+  runner.last(|| {
     out <- Stdout
     out.print(text(output.stdout))
     Process.exit_code(exit_code(output))

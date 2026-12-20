@@ -1,0 +1,121 @@
+# What a pipeline would do, as a tree: what it starts with, what is made out of that, and so on.
+
+import Blush.{Ink, bold, color, dim, green, magenta, pad_end, width, yellow}
+
+## Something that a pipeline has or makes. `id` is the path of a file, or None for what is no file.
+## `from` are the ids of what it is made of, and `details` are lines below it.
+pub type Node(
+  id: Option[String],
+  from: List[String],
+  mark: Mark,
+  name: String,
+  step: String,
+  about: String,
+  details: List[String],
+)
+  derive Eq, Show
+
+pub enum Mark {
+  ## What a pipeline starts with.
+  Source
+  ## A file that is not there.
+  Create
+  ## A file to make again.
+  Replace
+  ## A file that stays.
+  Keep
+  ## A program that runs.
+  Start
+  ## Work that a plan does as well.
+  Done
+}
+  derive Eq, Show
+
+type Line(tree: String, node: Node)
+
+## The tree of `nodes`, which are in the order in which they were met.
+pub fn render(nodes: List[Node]) -> String uses { Ink } {
+  nodes = unique(nodes)
+  known = nodes.filter_map(|node| node.id)
+  is_root = |node: Node| !node.from.any(|id| known.any(|other| other == id))
+  nodes.filter(is_root).map(|root| {
+    lines = [Line(tree: "", node: root), ..below(nodes, root, "")]
+    column = lines.map(|line| width(line.tree) + width(label(line.node))).fold(0, larger)
+    lines.map(|line| show(line, column, has_children(nodes, line.node))).join("")
+  }).join("\n")
+}
+
+## A file that two branches make is the same one, so it is in the tree once.
+fn unique(nodes: List[Node]) -> List[Node] {
+  nodes.fold([], |kept: List[Node], node| {
+    if node.id != None && kept.any(|other| other.id == node.id) {
+      kept
+    } else {
+      kept.append([node])
+    }
+  })
+}
+
+fn children(nodes: List[Node], parent: Node) -> List[Node] {
+  parent.id match {
+    # Under the first of several, so that it is in the tree once.
+    Some(id) -> nodes.filter(|node| node.from.head() == Some(id) && node.id != Some(id))
+    None     -> []
+  }
+}
+
+fn has_children(nodes: List[Node], node: Node) -> Bool {
+  children(nodes, node) != []
+}
+
+fn below(nodes: List[Node], parent: Node, tree: String) -> List[Line] {
+  branches(nodes, children(nodes, parent), tree)
+}
+
+fn branches(nodes: List[Node], rest: List[Node], tree: String) -> List[Line] {
+  rest match {
+    []     -> []
+    [node] -> [Line(tree: "#{tree}└─ ", node:), ..below(nodes, node, "#{tree}   ")]
+    [node, ..after] -> {
+      [Line(tree: "#{tree}├─ ", node:), ..below(nodes, node, "#{tree}│  ")]
+        |> List.append(branches(nodes, after, tree))
+    }
+  }
+}
+
+fn show(line: Line, column: Int, has_children: Bool) -> String uses { Ink } {
+  Line(tree:, node:) = line
+  head = "#{dim(tree)}#{styled(node)}"
+  first = if node.step == "" {
+    head
+  } else {
+    tool = color(node.step, 208)
+    after = if node.about == "" { tool } else { "#{pad_end(tool, 11)}  #{dim(node.about)}" }
+    "#{pad_end(head, column + 3)}#{after}"
+  }
+  # Below the name, with the branches that go on beside it.
+  beside = tree.split("├─ ").join("│  ").split("└─ ").join("   ")
+  stem = if has_children { "│    " } else { "     " }
+  details = node.details.map(|detail| "#{dim("#{beside}#{stem}#{detail}")}\n")
+  "#{first}\n#{details.join("")}"
+}
+
+fn label(node: Node) -> String {
+  if node.mark == Source { node.name } else { "? #{node.name}" }
+}
+
+fn styled(node: Node) -> String uses { Ink } {
+  name = bold(node.name)
+  node.mark match {
+    Source  -> name
+    Create  -> "#{"+" |> green |> bold} #{name}"
+    Replace -> "#{"~" |> yellow |> bold} #{name}"
+    Keep    -> dim("= #{node.name}")
+    Start   -> "#{"$" |> magenta |> bold} #{name}"
+    Done    -> "#{"✓" |> green |> bold} #{name}"
+  }
+}
+
+fn larger(a: Int, b: Int) -> Int {
+  if a > b { a } else { b }
+}

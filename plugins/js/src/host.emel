@@ -37,6 +37,6 @@ pub handler HostCli(program: String, flags: List[String]): JsHost {
     runner <- Runner
     path = ws.locate(entry.file)
     request = Command.new(self.program, List.flatten([self.flags, [path], args]))
-    resume(runner.run("run", request, [self.program, file_name(path), ..args].join(" ")))
+    resume(runner.run(self.program, request, entry.file, [file_name(path), ..args].join(" ")))
   }
 }

@@ -235,3 +235,18 @@ fn several_results_have_one_verdict() {
     assert bad.ends_with("tests: FAILED. 1 passed; 1 failed\n")
   }
 }
+
+@test
+fn a_plan_starts_with_the_path_as_it_is_written() {
+  files = [("./a/app/Pome.toml", ""), ("./Pome.toml", "")]
+  shown = |path: String| {
+    observe(["plan"], files, [], || {
+      (|| {
+        _ = emela_project(path)
+        "ok"
+      })() escape { StepFailed(message:, ..) -> message }
+    }).printed
+  }
+  assert shown("a/app") == "a/app\n"
+  assert shown(".") == ".\n"
+}

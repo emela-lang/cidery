@@ -31,7 +31,7 @@ pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {
 pub fn show_tests(report: TestReport) -> ExitCode uses { Ink, Runner } {
   runner <- Runner
   text = render(report)
-  runner.last("show_tests", "prints the results of the tests, and fails if one failed", || {
+  runner.last(|| {
     out <- Stdout
     out.print(text)
     if passed(report) { EXIT_SUCCESS } else { EXIT_FAILURE }
@@ -43,7 +43,7 @@ pub fn show_tests(report: TestReport) -> ExitCode uses { Ink, Runner } {
 pub fn show_all_tests(reports: List[(String, TestReport)]) -> ExitCode uses { Ink, Runner } {
   runner <- Runner
   text = render_all(reports)
-  runner.last("show_all_tests", "prints the results of the tests, and fails if one failed", || {
+  runner.last(|| {
     out <- Stdout
     out.print(text)
     if reports.all(|(_, report)| passed(report)) { EXIT_SUCCESS } else { EXIT_FAILURE }

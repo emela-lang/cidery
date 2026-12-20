@@ -16,7 +16,7 @@ pub fn exec(program: Executable, args: List[String]) -> Output
   ws <- Workspace
   runner <- Runner
   path = ws.locate(program.file)
-  runner.run("run", Command.new(path, args), [file_name(path), ..args].join(" "))
+  runner.run("run", Command.new(path, args), program.file, [file_name(path), ..args].join(" "))
 }
 
 ## Puts `program` at `path`, in place of what is there, and gives the one at `path`.

@@ -4,7 +4,7 @@ import Std.Command
 import Std.FileSystem.{FileSystem}
 
 import Cidery.Runner.{Runner}
-import Cidery.Workspace.{StepFailed}
+import Cidery.Workspace.{StepFailed, Workspace}
 
 ## The files to write, with their texts. `home` is a clone of Cidery, with one of Blush next to it.
 pub fn files(home: String) -> List[(String, String)] {
@@ -69,9 +69,10 @@ pub fn files(home: String) -> List[(String, String)] {
 ## Writes the files, and has `emela` lock the dependencies. Gives the paths of what it wrote.
 pub fn init(home: Option[String]) -> List[String]
   fails StepFailed
-  uses { FileSystem, Runner } {
+  uses { FileSystem, Runner, Workspace } {
   fs <- FileSystem
   runner <- Runner
+  ws <- Workspace
   home = home match {
     Some(home) -> home
     None -> stop("give the path of a clone of Cidery: `cidery init ../cidery`, or set CIDERY_HOME")
@@ -89,7 +90,11 @@ pub fn init(home: Option[String]) -> List[String]
     files.each(|(path, text)| fs.write_text(path, text))
   })() escape { _ -> stop("cannot write to `build`") }
   ignored = ignore()
-  runner.build("emela", Command.in_dir(Command.new("emela", ["pome", "install"]), "build"))
+  runner.build(
+    "emela",
+    Command.in_dir(Command.new("emela", ["pome", "install"]), "build"),
+    ws.file("build"),
+  )
   files.map(|(path, _)| path).append(ignored)
 }
 

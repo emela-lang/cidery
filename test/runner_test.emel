@@ -5,12 +5,14 @@ import Std.Command
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Process.{EXIT_FAILURE, StdoutText, TestStdout}
+import Std.Queue.{Queue}
 import Std.State.{State}
 
 import Blush.{Plain}
 import Progress.{Silent}
 import Runner.{RunOrPlan, Runner}
 import Testing.{Arguments, Stopped}
+import Plan.{Node}
 import Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
@@ -59,6 +61,7 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     Silent,
     Maker(version:),
     LocalWorkspace(root: "o"),
+    Queue[Node](capacity: 10),
     RunOrPlan,
   ) {
     ws <- Workspace
@@ -136,16 +139,20 @@ fn a_plan_tells_what_a_run_would_do() {
     ],
   )
   assert ran == ["a ./o/x"]
-  new = "|> tool        + x               new\n                 tool a ./o/x\n"
-  kept = "|> tool        = x               unchanged\n"
-  changed = "|> tool        ~ x               changed\n                 tool a ./o/x\n"
-  assert text == "#{new}#{new}#{kept}#{changed}"
+  new = "+ x   tool         new\n"
+  assert text == "#{new}#{new}= x   tool         unchanged\n~ x   tool         changed\n"
+}
+
+@test
+fn a_plan_shows_the_commands_when_it_is_asked_to() {
+  (_, text) = observe([|| make(["plan", "-v"], "1", "a", Some("1"))])
+  assert text == "+ x   tool         new\n     tool a ./o/x\n"
 }
 
 @test
 fn a_plan_tells_what_is_always_made() {
   (_, text) = observe([|| build("a", None), || plan("a", None)])
-  assert text == "|> tool        ~ x               always made\n                 tool a ./o/x\n"
+  assert text == "~ x   tool         always made\n"
 }
 
 @test
@@ -162,14 +169,14 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
           Maker(version: "1"),
           LocalWorkspace(root: "o"),
         ) {
-          with RunOrPlan {
+          with Queue[Node](capacity: 10), RunOrPlan {
             runner <- Runner
-            code = runner.last("show", "prints it", || EXIT_FAILURE)
+            code = runner.last(|| EXIT_FAILURE)
             assert code != EXIT_FAILURE
           }
         }
       },
     ],
   )
-  assert text == "|> show          prints it\n"
+  assert text == ""
 }

@@ -28,8 +28,8 @@ pub fn proto_module(path: String) -> ProtoModule
   uses { FileSystem, Runner, Workspace } {
   runner <- Runner
   ws <- Workspace
-  runner.start(path)
   file = ws.file(path)
+  runner.start(file)
   if !files_under(ws.locate(file)).any(|name| name.ends_with(".proto")) {
     fail StepFailed(
       step: "protobuf",
@@ -77,10 +77,11 @@ pub handler BufCli(program: String, args: List[String]): Protoc {
       plugins: [Plugin(local: plugin, out:, opt: options)],
     )
     args = ["generate", path, "--template", Json.encode(template), ..self.args]
-    runner.build("buf", Command.new(self.program, args))
+    runner.build("buf", Command.new(self.program, args), protos)
     names = files_under(out)
     count = names.length()
-    runner.did("buf", if count == 1 { "1 file" } else { "#{count} files" }, plugin)
+    what = if count == 1 { "1 file" } else { "#{count} files" }
+    runner.did("buf", protos, what, Some(ws.file(out)), plugin)
     resume(Generated(dir: ws.file(out), names:))
   }
 }

@@ -55,12 +55,9 @@ pub handler CcCli(program: String, args: List[String]): CCompile {
         identity(runner.ask("cc", Command.in_dir(Command.new(self.program, ask), dir)), dir)
       }
     }
-    file = runner.make(
-      "cc",
-      request,
-      [Workspace.with_id(unit.dir, id)],
-      Path.join(dir, unit.executable),
-    )
+    # The unit under the name of its first source, which is what the compiler of Emela has made.
+    main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
+    file = runner.make("cc", request, [main], Path.join(dir, unit.executable))
     resume(Executable(file:))
   }
 }

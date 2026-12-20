@@ -1,0 +1,75 @@
+import Blush
+import Blush.{Colored, Plain}
+
+import Plan.{Create, Keep, Mark, Node, Replace, Source, Start, render}
+
+fn file(id: String, from: String, mark: Mark, step: String, about: String) -> Node {
+  Node(id: Some(id), from: [from], mark:, name: id, step:, about:, details: [])
+}
+
+fn source(id: String) -> Node {
+  Node(id: Some(id), from: [], mark: Source, name: id, step: "", about: "", details: [])
+}
+
+fn shown(nodes: List[Node]) -> String {
+  with Plain { render(nodes) }
+}
+
+@test
+fn branches_are_branches_whatever_the_order() {
+  # As two branches at the same time give them.
+  nodes = [
+    source("app"),
+    file("m.mjs", "app", Create, "emela", "new"),
+    file("m.c", "app", Keep, "emela", ""),
+    file("b.mjs", "m.mjs", Replace, "rolldown", "changed"),
+    file("exe", "m.c", Keep, "cc", "unchanged"),
+  ]
+  assert shown(nodes)
+    == """
+      app
+      ├─ + m.mjs      emela        new
+      │  └─ ~ b.mjs   rolldown     changed
+      └─ = m.c        emela
+         └─ = exe     cc           unchanged
+
+      """
+}
+
+@test
+fn details_do_not_cut_the_branches() {
+  with_details = Node(details: ["cc -O2"], ..file("a", "app", Create, "cc", ""))
+  program = Node(
+    id: None,
+    from: ["a"],
+    mark: Start,
+    name: "a x",
+    step: "run",
+    about: "",
+    details: ["./a x"],
+  )
+  assert shown([source("app"), with_details, program, file("b", "app", Keep, "cc", "")])
+    == """
+      app
+      ├─ + a        cc
+      │  │    cc -O2
+      │  └─ $ a x   run
+      │          ./a x
+      └─ = b        cc
+
+      """
+}
+
+@test
+fn several_sources_are_several_trees_and_a_file_is_in_one_place() {
+  same = file("x", "a", Keep, "t", "")
+  joined = Node(from: ["x", "b"], ..file("y", "x", Keep, "t", ""))
+  assert shown([source("a"), source("b"), same, same, joined])
+    == "a\n└─ = x      t\n   └─ = y   t\n\nb\n"
+}
+
+@test
+fn styles_do_not_change_the_tree() {
+  nodes = [source("app"), file("m.mjs", "app", Create, "emela", "new")]
+  with Colored { assert Blush.strip(render(nodes)) == shown(nodes) }
+}

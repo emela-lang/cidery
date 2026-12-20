@@ -8,68 +8,82 @@ import Std.Duration.{Duration}
 import Std.Instant
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem}
+import Std.Queue.{Queue}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
-import Blush.{Ink}
-
-import Progress
-import Progress.{Broken, Create, Done, Kept, Last, Progress, Replace, Started, file_name}
+import Plan
+import Plan.{Create, Keep, Node, Replace, Source, Start}
+import Progress.{Broken, Done, Kept, Progress, Started, file_name}
 import Tool
 import Workspace
 import Workspace.{File, StepFailed, Workspace}
 
 pub effect Runner {
-  ## A pipeline starts with `path`.
-  fn start(path: String) -> ()
+  ## A pipeline starts with `file`.
+  suspend fn start(file: File) -> ()
   ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
   ## `inputs` or in `request`.
   suspend fn make(step: String, request: Request, inputs: List[File], out: String) -> File
     fails StepFailed
   ## Runs `request`, in a plan as well. For a compiler, which finds out by itself what has changed,
   ## and whose output the next steps need. Follow it with `compiled`.
-  suspend fn build(step: String, request: Request) -> () fails StepFailed
+  suspend fn build(step: String, request: Request, from: File) -> () fails StepFailed
   ## `build` for a compiler that answers on its standard output. An exit code other than 0 is not a
   ## failure.
   suspend fn ask(step: String, request: Request) -> Output fails StepFailed
-  ## Runs `request` for what it writes to its standard streams. `what` is a short form of it.
-  suspend fn run(step: String, request: Request, what: String) -> Output fails StepFailed
-  ## The compiler has made `file`, in a plan as well. `about` describes it.
-  suspend fn compiled(step: String, file: File, about: String) -> () fails StepFailed
-  ## The step has done `what` without a program of its own, in a plan as well.
-  fn did(step: String, what: String, about: String) -> ()
+  ## Runs `request`, which is or starts `program`, for what it writes to its standard streams. `what`
+  ## is a short form of it.
+  suspend fn run(step: String, request: Request, program: File, what: String) -> Output
+    fails StepFailed
+  ## The compiler has made `file` out of `from`, in a plan as well. `about` describes it.
+  suspend fn compiled(step: String, from: File, file: File, about: String) -> () fails StepFailed
+  ## The step has done `what` with `from`, in a plan as well. `file` is what later steps take, if it
+  ## made something.
+  suspend fn did(step: String, from: File, what: String, file: Option[File], about: String) -> ()
   ## The step changes files of the project at `what`: `work` does it, and `details` name them. With no
   ## `details` there is nothing to change. A plan shows them, and does not do the work.
   suspend fn write(
     step: String,
+    from: File,
     what: String,
     about: String,
     details: List[String],
     work: fn() -> () fails StepFailed uses { FileSystem },
   ) -> () fails StepFailed
-  ## The end of a pipeline. `show` shows the result, and `about` stands for it in a plan.
-  fn last(step: String, about: String, show: fn() -> ExitCode uses { Stdout }) -> ExitCode
+  ## The end of a pipeline: `show` shows the result. A plan has nothing to show.
+  fn last(show: fn() -> ExitCode uses { Stdout }) -> ExitCode
 }
 
 ## Uncached is a file that is there, and whose inputs are not all known.
 enum Change { New, Changed, Unchanged, Uncached }
   derive Eq
 
-## Runs the programs. With the argument `plan` it shows what it would run instead.
+## Runs the programs. With the argument `plan` it shows what it would run instead, as a tree when the
+## pipeline has ended, and with `plan -v` the commands as well.
 ##
 ## What a file was made of is kept next to it, in a file that ends with `.key`.
-pub handler RunOrPlan(planning: Bool): Runner {
+pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   init() {
     args <- Args
-    Self(planning: args.get(0) == Some("plan"))
+    planning = args.get(0) == Some("plan")
+    Self(planning:, commands: planning && args.get(1) == Some("-v"))
   }
 
-  fn start(path) {
+  release {
     if self.planning {
-      print(Progress.source_line(path))
-    } else {
-      progress <- Progress
-      progress.start(path)
+      out <- Stdout
+      out.print(Plan.render(collected([])))
     }
+  }
+
+  suspend fn start(file, resume) {
+    if self.planning {
+      ws <- Workspace
+      path = ws.locate(file)
+      name = if path.starts_with("./") { path.split("./").drop(1).join("./") } else { path }
+      plan(Node(id: Some(path), name:, ..NODE))
+    }
+    resume(())
   }
 
   suspend fn make(step, request, inputs, out, resume) {
@@ -81,15 +95,13 @@ pub handler RunOrPlan(planning: Bool): Runner {
       None
     }
     change = change(out, key)
+    from = inputs.map(|input| ws.locate(input))
     if self.planning {
-      show(step, change, out, "")
-      if change != Unchanged {
-        if !words(request).contains(out) { print(Progress.detail_line(out)) }
-        print(Progress.detail_line(words(request)))
-      }
+      details = if self.commands && change != Unchanged { [words(request)] } else { [] }
+      plan(file_node(step, change, from, out, "", details))
     } else if change == Unchanged {
       progress <- Progress
-      progress.step(Kept, step, file_name(out), "unchanged")
+      progress.step(Kept, file_name(out), names(from), step, "unchanged")
     } else {
       progress <- Progress
       clock <- Clock
@@ -99,21 +111,23 @@ pub handler RunOrPlan(planning: Bool): Runner {
       make_parent(step, out)
       Tool.run(step, request) escape {
         StepFailed(step:, message:) -> {
-          progress.step(Broken, step, file_name(out), "")
+          progress.step(Broken, file_name(out), names(from), step, "")
           fail StepFailed(step:, message:)
         }
       }
       remember(step, out, key)
-      progress.step(Done, step, file_name(out), time(Instant.since(clock.now(), start)))
+      spent = time(Instant.since(clock.now(), start))
+      progress.step(Done, file_name(out), names(from), step, spent)
     }
     resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
   }
 
-  suspend fn build(step, request, resume) {
+  suspend fn build(step, request, from, resume) {
     Tool.run(step, request) escape {
       StepFailed(step:, message:) -> {
+        ws <- Workspace
         progress <- Progress
-        progress.step(Broken, step, "failed", "")
+        progress.step(Broken, file_name(ws.locate(from)), "", step, "")
         fail StepFailed(step:, message:)
       }
     }
@@ -122,63 +136,71 @@ pub handler RunOrPlan(planning: Bool): Runner {
 
   suspend fn ask(step, request, resume) { resume(Tool.output(step, request)) }
 
-  suspend fn run(step, request, what, resume) {
+  suspend fn run(step, request, program, what, resume) {
     if self.planning {
-      print(Progress.step_line(Started, step, what, ""))
-      print(Progress.detail_line(words(request)))
+      ws <- Workspace
+      from = [ws.locate(program)]
+      plan(
+        Node(
+          from:,
+          mark: Start,
+          name: what,
+          step:,
+          details: if self.commands { [words(request)] } else { [] },
+          ..NODE,
+        ),
+      )
       nothing = Bytes.encode_utf8("")
       resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
     } else {
       progress <- Progress
-      progress.step(Started, step, what, "")
+      progress.step(Started, what, "", step, "")
       resume(Tool.output(step, request))
     }
   }
 
-  suspend fn compiled(step, file, about, resume) {
+  suspend fn compiled(step, from, file, about, resume) {
     ws <- Workspace
     out = ws.locate(file)
     key = Workspace.own_id(file)
+    source = ws.locate(from)
     if self.planning {
-      show(step, change(out, key), out, about)
+      plan(file_node(step, change(out, key), [source], out, about, []))
     } else {
       progress <- Progress
       remember(step, out, key)
-      progress.step(Done, step, file_name(out), about)
+      progress.step(Done, file_name(out), file_name(source), step, about)
     }
     resume(())
   }
 
-  fn did(step, what, about) {
+  suspend fn did(step, from, what, file, about, resume) {
+    ws <- Workspace
+    source = ws.locate(from)
     if self.planning {
-      print(Progress.step_line(Done, step, what, about))
+      id = file.map(|file| ws.locate(file))
+      plan(Node(id:, from: [source], mark: Plan.Done, name: what, step:, about:, details: []))
     } else {
       progress <- Progress
-      progress.step(Done, step, what, about)
+      progress.step(Done, what, file_name(source), step, about)
     }
+    resume(())
   }
 
-  suspend fn write(step, what, about, details, work, resume) {
+  suspend fn write(step, from, what, about, details, work, resume) {
+    ws <- Workspace
     if self.planning {
-      mark = if details == [] { Kept } else { Replace }
-      print(Progress.step_line(mark, step, what, about))
-      details.each(|detail| print(Progress.detail_line(detail)))
+      mark = if details == [] { Keep } else { Replace }
+      plan(Node(from: [ws.locate(from)], mark:, name: what, step:, about:, details:, ..NODE))
     } else {
       progress <- Progress
       work()
-      progress.step(if details == [] { Kept } else { Done }, step, what, about)
+      progress.step(if details == [] { Kept } else { Done }, what, "", step, about)
     }
     resume(())
   }
 
-  fn last(step, about, show) {
-    if self.planning {
-      print(Progress.step_line(Last, step, about, ""))
-      EXIT_SUCCESS
-    } else {
-      show()
-    }
-  }
+  fn last(show) { if self.planning { EXIT_SUCCESS } else { show() } }
 }
 
 # ---- What a file was made of ----
@@ -240,20 +262,51 @@ fn version(step: String, request: Request) -> String fails StepFailed uses { Com
 
 # ---- The plan ----
 
-fn show(step: String, change: Change, out: String, about: String) -> () uses { Ink, Stdout } {
+const NODE: Node = Node(
+  id: None,
+  from: [],
+  mark: Source,
+  name: "",
+  step: "",
+  about: "",
+  details: [],
+)
+
+fn file_node(
+  step: String,
+  change: Change,
+  from: List[String],
+  out: String,
+  about: String,
+  details: List[String],
+) -> Node {
   (mark, word) = change match {
     New       -> (Create, "new")
     Changed   -> (Replace, "changed")
-    Unchanged -> (Kept, "unchanged")
+    Unchanged -> (Keep, "unchanged")
     Uncached  -> (Replace, "always made")
   }
-  after = if about == "" { word } else { "#{word}, #{about}" }
-  print(Progress.step_line(mark, step, file_name(out), after))
+  about = if about == "" { word } else { "#{word}, #{about}" }
+  Node(id: Some(out), from:, mark:, name: file_name(out), step:, about:, details:)
 }
 
-fn print(line: String) -> () uses { Stdout } {
-  out <- Stdout
-  out.print_line(line)
+## Keeps `node` until the plan is shown.
+fn plan(node: Node) -> () uses { Queue[Node] } {
+  queue <- Queue[Node]
+  _ = queue.try_offer(node)
+}
+
+fn collected(nodes: List[Node]) -> List[Node] uses { Queue[Node] } {
+  queue <- Queue[Node]
+  queue.poll() match {
+    Some(node) -> collected(nodes.append([node]))
+    None       -> nodes
+  }
+}
+
+## The names of the files at `paths`.
+fn names(paths: List[String]) -> String {
+  paths.map(file_name).join(", ")
 }
 
 fn words(request: Request) -> String {

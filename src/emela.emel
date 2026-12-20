@@ -13,7 +13,7 @@ import Std.Path
 import CCompile.{CUnit}
 import Generated.{Generated}
 import Kinds.{Artifact, JsModule, WasmComponent}
-import Progress.{Broken, Progress}
+import Progress.{Broken, Progress, file_name}
 import Runner.{Runner}
 import Tool
 import Workspace.{File, StepFailed, Workspace}
@@ -39,8 +39,8 @@ pub fn emela_project(path: String) -> EmelaProject
   runner <- Runner
   ws <- Workspace
 
-  runner.start(path)
   file = ws.file(path)
+  runner.start(file)
   found = ws.locate(file)
   is_project = fs.exists(Path.join(found, "Pome.toml"))
   is_module = found.ends_with(".emel") && fs.exists(found)
@@ -196,8 +196,8 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
   suspend fn check(source, resume) {
     ws <- Workspace
     runner <- Runner
-    answer = ask(self.program, ["check", ws.locate(source)])
-    runner.did("emela", "no errors", files(answer))
+    answer = ask(self.program, source, ["check", ws.locate(source)])
+    runner.did("emela", source, "no errors", None, files(answer))
     resume(Checked(sources: answer.sources.map(|path| ws.file(path)), warnings: answer.diagnostics))
   }
 
@@ -237,7 +237,7 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
       if names == "" { Tool.expect("emela", output) }
       fail StepFailed(step: "emela", message: "not formatted:\n#{names}")
     }
-    runner.did("emela", "formatted", "")
+    runner.did("emela", source, "formatted", None, "")
     resume(())
   }
 
@@ -320,11 +320,11 @@ fn emit(program: String, source: File, target: String, flags: List[String]) -> O
   ws <- Workspace
   args = [ws.locate(source), "--target", target, ..flags]
   dir = ws.output("emela", [program, ..args])
-  answer = ask(program, ["emit", ..args.append(["--out-dir", dir])])
+  answer = ask(program, source, ["emit", ..args.append(["--out-dir", dir])])
   answer.output match {
     Some(output) -> {
       runner <- Runner
-      runner.compiled("emela", main_file(output), "#{target}, #{files(answer)}")
+      runner.compiled("emela", source, main_file(output), "#{target}, #{files(answer)}")
       output
     }
     None -> fail unreadable("it has no output")
@@ -368,9 +368,9 @@ fn plan(output: Output) -> TestPlan fails StepFailed {
 }
 
 ## The answer to a request, when the program has no errors. Reports the warnings.
-fn ask(program: String, args: List[String]) -> Answer
+fn ask(program: String, source: File, args: List[String]) -> Answer
   fails CompileFailed | StepFailed
-  uses { Progress, Runner } {
+  uses { Progress, Runner, Workspace } {
   runner <- Runner
   progress <- Progress
   output = runner.ask("emela", Command.new(program, ["compiler", ..args]))
@@ -382,7 +382,8 @@ fn ask(program: String, args: List[String]) -> Answer
   }
   answer = read(text)
   if !answer.ok {
-    progress.step(Broken, "emela", "does not compile", "")
+    ws <- Workspace
+    progress.step(Broken, file_name(ws.locate(source)), "", "emela", "does not compile")
     fail CompileFailed(diagnostics: answer.diagnostics, rendered: answer.rendered)
   }
   progress.warnings(answer.rendered)

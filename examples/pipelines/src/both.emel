@@ -1,0 +1,18 @@
+# Makes the app for JS and for this machine, at the same time.
+
+import Std.Task
+
+import Cidery.CCompile.{Cc, cc}
+import Cidery.Emela.{Emela, emela_c, emela_js, emela_project}
+import Cidery.Local.{Local}
+import Cidery.Report.{show_path}
+import CideryJs.Bundler.{BunBuild, bundle}
+
+fn main() {
+  with Local, Emela, Cc, BunBuild {
+    app = emela_project("app")
+    (js, exe) = Task.both(|| app |> emela_js |> bundle, || app |> emela_c |> cc)
+    _ = show_path(js)
+    show_path(exe)
+  }
+}

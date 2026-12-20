@@ -20,6 +20,7 @@ fn the_command_line() {
   assert parse(["--help"]) == Help
   assert parse(["bundle", "plan", "x"]) == Start(name: "bundle", args: ["plan", "x"])
   assert parse(["plan", "bundle"]) == Start(name: "bundle", args: ["plan"])
+  assert parse(["plan", "bundle", "-v"]) == Start(name: "bundle", args: ["plan", "-v"])
   assert parse(["run", "plan", "-x"]) == Start(name: "plan", args: ["-x"])
   assert parse(["init", "../cidery"]) == Init(home: Some("../cidery"))
   assert parse(["install", "bun@1.5.0"]) == Install(tools: ["bun@1.5.0"])

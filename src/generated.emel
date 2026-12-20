@@ -72,7 +72,7 @@ pub fn write_to(generated: Generated, path: String) -> ExitCode
   named = |kind: Change| changes.filter(|(_, change)| change == kind).map(|(name, _)| name)
   refuse(named(Edited), path, "was changed by hand: move the change elsewhere, or delete the file")
   refuse(named(Foreign), path, "was not written by this step: move it away, or delete it")
-  runner.write("write_to", path, summary(changes), details(changes), || {
+  runner.write("write_to", generated.dir, path, summary(changes), details(changes), || {
     changes.each(|(name, change)| {
       file = Path.join(to, name)
       change match {

@@ -3,17 +3,16 @@
 import Std.Process.{Stderr}
 
 import Blush
-import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red, yellow}
+import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red}
 
 import Terminal.{Terminal}
 
 pub effect Progress {
   ## The warnings of a program, as text that ends with a newline, or `""`.
   fn warnings(rendered: String) -> ()
-  ## A pipeline starts with `path`.
-  fn start(path: String) -> ()
-  ## What has happened to `step`. `about` is a detail, or `""`.
-  fn step(mark: Mark, step: String, what: String, about: String) -> ()
+  ## `step` has made `what` out of `from`, or what else `mark` says. `from` is `""` if it does not
+  ## matter, and `about` is a detail or `""`.
+  fn step(mark: Mark, what: String, from: String, step: String, about: String) -> ()
 }
 
 pub enum Mark {
@@ -25,12 +24,6 @@ pub enum Mark {
   Started
   ## The tool of the step has failed.
   Broken
-  ## In a plan: the step would make a file that is not there.
-  Create
-  ## In a plan: the step would make its file again.
-  Replace
-  ## In a plan: the end of the pipeline.
-  Last
 }
 
 ## Writes to standard error, with styles if it is a terminal.
@@ -45,24 +38,13 @@ pub handler ProgressToStderr(styled: Bool): Progress {
     err.print(rendered)
   }
 
-  fn start(path) {
+  fn step(mark, what, from, step, about) {
     err <- Stderr
     err.print_line(
       if self.styled {
-        with Colored { source_line(path) }
+        with Colored { line(mark, what, from, step, about) }
       } else {
-        with Plain { source_line(path) }
-      },
-    )
-  }
-
-  fn step(mark, step, what, about) {
-    err <- Stderr
-    err.print_line(
-      if self.styled {
-        with Colored { step_line(mark, step, what, about) }
-      } else {
-        with Plain { step_line(mark, step, what, about) }
+        with Plain { line(mark, what, from, step, about) }
       },
     )
   }
@@ -72,40 +54,26 @@ pub handler ProgressToStderr(styled: Bool): Progress {
 pub handler Silent: Progress {
   fn warnings(_rendered) { () }
 
-  fn start(_path) { () }
-
-  fn step(_mark, _step, _what, _about) { () }
+  fn step(_mark, _what, _from, _step, _about) { () }
 }
 
-## A step, in the form that it has in the code of the pipeline.
-pub fn step_line(mark: Mark, step: String, what: String, about: String) -> String
+## A line of the log: what there is now, what it was made of, and how. It makes sense by itself, so
+## lines of steps that run at the same time may come in any order.
+pub fn line(mark: Mark, what: String, from: String, step: String, about: String) -> String
   uses { Ink } {
   (symbol, name) = mark match {
     Done    -> ("✓" |> green |> bold, bold(what))
     Kept    -> (dim("="), dim(what))
     Started -> ("$" |> magenta |> bold, bold(what))
     Broken  -> ("✗" |> red |> bold, bold(what))
-    Create  -> ("+" |> green |> bold, bold(what))
-    Replace -> ("~" |> yellow |> bold, bold(what))
-    Last    -> (" ", dim(what))
   }
-  after = if about == "" { name } else { "#{pad_end(name, 14)}  #{dim(about)}" }
-  "#{dim("|>")} #{step |> color(208) |> bold |> pad_end(STEP_WIDTH)}#{symbol} #{after}"
-}
-
-## What a pipeline starts with.
-pub fn source_line(path: String) -> String uses { Ink } {
-  "   #{bold(path)}"
-}
-
-## More about the step above, below its name.
-pub fn detail_line(text: String) -> String uses { Ink } {
-  "#{pad_end("", STEP_WIDTH + 5)}#{dim(text)}"
+  origin = if from == "" { "" } else { dim("← #{from}") }
+  tool = color(step, 208)
+  after = if about == "" { tool } else { "#{pad_end(tool, 11)}  #{dim(about)}" }
+  "#{symbol} #{pad_end(name, 16)}  #{pad_end(origin, 14)}  #{after}"
 }
 
 ## The last part of a path.
 pub fn file_name(path: String) -> String {
   path.split("/").last().or(path)
 }
-
-const STEP_WIDTH: Int = 12

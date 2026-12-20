@@ -34,7 +34,7 @@ pub handler WasmtimeCli(program: String, args: List[String]): WasmHost {
     runner <- Runner
     path = ws.locate(entry.file)
     flags = List.flatten([["run", "-S", "p3=y", "--dir", "."], self.args, [path], args])
-    what = [self.program, file_name(path), ..args].join(" ")
-    resume(runner.run("run", Command.new(self.program, flags), what))
+    what = [file_name(path), ..args].join(" ")
+    resume(runner.run(self.program, Command.new(self.program, flags), entry.file, what))
   }
 }

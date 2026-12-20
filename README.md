@@ -155,7 +155,7 @@ cidery native
 |---|---|
 | `cidery` | Lists the pipelines: the files in `build/src` with a `main`, with the first line of their comment |
 | `cidery <name> [arguments]` | Runs one. `cidery run <name>` is for a pipeline that is called `plan` or `init` |
-| `cidery plan <name>` | Shows what it would do |
+| `cidery plan <name> [-v]` | Shows what it would do, and with `-v` the commands |
 | `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
 | `cidery install [tool ...]` | Gets the tools of the project, after adding the named ones. See below |
 
@@ -196,42 +196,57 @@ another one is not unpacked. The second is the lockfile of npm. Scripts of npm p
 
 ## Plan
 
-With the argument `plan`, a pipeline shows what it would do. The file of the pipeline is the same:
+With the argument `plan`, a pipeline shows what it would do, as a tree of what is made out of what.
+The file of the pipeline is the same:
 
 ```
-$ emela run src/run_native.emel -- plan
-   app
-|> emela       = main.c          unchanged, native, from 1 file
-|> cc          ~ main            changed
-                 ./.cidery/emela-295650539-498227513/main
-                 cc -std=c11 -O2 ... -o main main.c emela_runtime.c ... -lm
-|> run         $ main
-                 ./.cidery/emela-295650539-498227513/main
-|> show          prints what the program wrote, and ends with its exit code
+$ cidery plan both
+app
+├─ = main.mjs        emela        unchanged, js, from 1 file
+│  └─ ~ bundle.mjs   bun          changed
+└─ = main.c          emela        unchanged, native, from 1 file
+   └─ + main         cc           new
 ```
 
-`+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run.
+`+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run. `plan -v`
+has the commands as well.
 
-Only the compilers run in a plan, and they write to `.cidery`: the steps after it depend on
-what it gives. So a plan finds the errors of the program, and a C compiler or a bundler that is not
-installed. What a program would write is not known, and is empty in a plan.
+Only the compilers run in a plan, and they write to `.cidery`: the steps after it depend on what it
+gives. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
+What a program would write is not known, and is empty in a plan.
 
 ## Output
 
 Standard output has only the result of a pipeline, so `$(emela run src/bundle.emel)` is the path of
-the bundle. What happens on the way goes to standard error:
+the bundle. What happens on the way goes to standard error, a line for each thing that is made:
 
 ```
-   app
-|> emela       ✓ main.mjs        js, from 1 file
-|> rolldown    = bundle.mjs      unchanged
+✓ main.mjs          ← app           emela        js, from 1 file
+= bundle.mjs        ← main.mjs      rolldown     unchanged
+$ bundle.mjs                        node
 ```
 
-A step has the form that it has in the code: `✓` has made its file, `=` had nothing to do, `$` starts
-a program, and `✗` has failed.
+`✓` is made, `=` is still good, `$` is a program that starts, and `✗` is what failed. Each line makes
+sense by itself, so steps that run at the same time may write in any order.
 
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
 `FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
+
+## Branches
+
+What a step gives is a value, so a pipeline branches by using one twice:
+
+```emela
+app = emela_project("app")
+_ = app |> emela_js |> bundle |> show_path
+app |> emela_c |> cc |> show_path
+```
+
+Branches that do not need each other can run at the same time, with `Std.Task`:
+
+```emela
+(js, exe) = Task.both(|| app |> emela_js |> bundle, || app |> emela_c |> cc)
+```
 
 ## Generated code
 
@@ -246,11 +261,11 @@ with Local, Emela, Buf {
 Commit the code. The pipelines that build the app read it as any other, and need no generator.
 
 ```
-   proto
-|> buf         ✓ 2 files         protoc-gen-emela
-|> write_to    ~ app/src/pb      1 new, 1 removed, 1 unchanged
-                 + task_v1.emel
-                 - todo_v1.emel
+proto
+└─ ✓ 2 files          buf          protoc-gen-emela
+   └─ ~ app/src/pb    write_to     1 new, 1 removed, 1 unchanged
+           + task_v1.emel
+           - todo_v1.emel
 ```
 
 `write_to` takes away the files that it wrote before and that are not made any more. It writes nothing
@@ -289,10 +304,10 @@ turns a failure into `StepFailed`:
 | `Runner` | For |
 |---|---|
 | `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads |
-| `build(step, request)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
-| `write(step, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
-| `compiled(step, file, about)` | Shows what the compiler made |
-| `run(step, request, what)` | A program that runs for its output |
+| `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
+| `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
+| `compiled(step, from, file, about)` | Shows what the compiler made |
+| `run(step, request, program, what)` | A program that runs for its output |
 
 `Workspace` opens a `File` (`locate`) and gives a directory for the output (`output`). What goes from
 one step to the next is a type with a `File` in it, such as `JsModule(file:, needs:)`, `Executable` or
