@@ -103,6 +103,22 @@ pub fn directory(step: String, path: String) -> File
   ws.made(path, id)
 }
 
+## The file or the directory at `path`, which tells by its contents whether it has changed. For what
+## reads no other file. The file need not be a text.
+pub fn file_or_directory(step: String, path: String) -> File
+  fails StepFailed
+  uses { FileSystem, Machine, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  if fs.is_directory(path) {
+    directory(step, path)
+  } else if fs.exists(path) {
+    ws.made(path, contents(path))
+  } else {
+    fail StepFailed(step:, message: "there is nothing at `#{path}`")
+  }
+}
+
 ## What no tool makes its output of, and what changes by itself.
 const IGNORED: List[String] = [".git", ".cidery", ".DS_Store"]
 

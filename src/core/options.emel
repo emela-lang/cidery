@@ -34,19 +34,33 @@ pub enum Reading {
 ## `starts` are the programs that the tool starts in turn, such as the plugin of a compiler, as names on
 ## PATH or paths. Another version of one makes the file again.
 ##
+## `unknown` tells that the tool may read more than is said here, so the step always runs.
+##
+## With `must_write`, the step fails when the tool ends well without its file. An old file is removed
+## before the tool starts, so it is not taken for a new one.
+##
 ## Write one as `Options(args: ..., ..NO_OPTIONS)`: there may be more fields later.
 pub type Options(
   args: List[String],
   reads: List[Reading],
   defaults: List[String],
   starts: List[String],
+  unknown: Bool,
+  must_write: Bool,
 )
 
 ## For a tool that reads only its input.
-pub const NO_OPTIONS: Options = Options(args: [], reads: [], defaults: [], starts: [])
+pub const NO_OPTIONS: Options = Options(
+  args: [],
+  reads: [],
+  defaults: [],
+  starts: [],
+  unknown: False,
+  must_write: False,
+)
 
 ## What the tool of `request` reads because of `options`. None if it reads a file because of them, and
-## `options.reads` has none.
+## `options.reads` has none, or if they are `unknown`.
 pub fn parts(step: String, request: Request, options: Options) -> Option[List[Part]]
   fails StepFailed
   uses { Env, FileSystem, Machine, Workspace } {
@@ -57,7 +71,7 @@ pub fn parts(step: String, request: Request, options: Options) -> Option[List[Pa
       Variable(..)     -> None
     }
   })
-  if files == [] && names_a_file(options, request.dir.or(".")) {
+  if options.unknown || (files == [] && names_a_file(options, request.dir.or("."))) {
     None
   } else {
     env <- Env

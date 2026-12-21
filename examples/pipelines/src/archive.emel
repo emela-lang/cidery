@@ -1,0 +1,23 @@
+# An archive of the sources of the app, with a tool that has no press.
+
+import Cidery.Core.Artifacts.{Artifact}
+import Cidery.Core.CommandLine.{Out, Sources, Text, Unknown, input, sources, tool}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show_path}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace.{File, StepFailed, Workspace}
+
+type Archive(file: File)
+
+impl Archive: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+fn tar(files: Sources) -> Archive fails StepFailed uses { Runner, Workspace } {
+  args = [Text("-cf"), Out, input(files)]
+  tool("tar", args, "app.tar", Unknown, |file| Archive(file:))
+}
+
+fn main() {
+  with Local { sources("app/src") |> tar |> show_path }
+}

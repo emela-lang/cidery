@@ -92,6 +92,7 @@ pub handler BufCli(program: String, args: List[String], reads: List[Reading]): P
         reads: self.reads,
         defaults: above(path).flat_map(|dir| ["#{dir}/buf.yaml", "#{dir}/buf.work.yaml"]),
         starts: [plugin],
+        ..NO_OPTIONS,
       ),
       out,
     )
