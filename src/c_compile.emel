@@ -8,7 +8,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Core.Artifacts.{Executable}
-import Core.Options.{Options, Reading, Variable}
+import Core.Options.{NO_OPTIONS, Options, Reading, Variable}
 import Core.Runner.{Runner}
 import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
@@ -80,7 +80,7 @@ pub handler CcCli(program: String, args: List[String], reads: List[Reading]): CC
     }
     # The unit under the name of its first source, which is what the compiler of Emela has made.
     main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
-    options = Options(args: self.args, reads: VARIABLES.append(self.reads), defaults: [])
+    options = Options(args: self.args, reads: VARIABLES.append(self.reads), ..NO_OPTIONS)
     file = runner.make("cc", request, [main], options, Path.join(dir, unit.executable))
     resume(Executable(file:))
   }

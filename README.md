@@ -220,8 +220,8 @@ app
 `+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run. `plan -v`
 has the commands as well.
 
-Only the compilers run in a plan, and they write to `.cidery`: the steps after it depend on what it
-gives. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
+Only the compilers and the generators of code run in a plan, and they write to `.cidery`: the steps
+after them depend on what they give. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
 What a program would write is not known, and is empty in a plan.
 
 ## Output
@@ -271,10 +271,11 @@ Commit the code. The pipelines that build the app read it as any other, and need
 
 ```
 proto
-└─ ✓ 2 files          buf          protoc-gen-emela
-   └─ ~ app/src/pb    write_to     1 new, 1 removed, 1 unchanged
-           + task_v1.emel
-           - todo_v1.emel
+└─ ~ protoc-gen-emela   buf          changed: input proto
+   └─ ✓ formatted       emela
+      └─ ~ app/src/pb   write_to     1 new, 1 removed, 1 unchanged
+              + task_v1.emel
+              - todo_v1.emel
 ```
 
 `write_to` takes away the files that it wrote before and that are not made any more. It writes nothing
@@ -285,16 +286,17 @@ See `examples/protobuf`, which has its tools in a `mise.toml`.
 
 ## What runs again
 
-`cc` and `bundle` do not run when all of this is the same as the last time. A plan names what is not:
+`cc`, `bundle` and `protoc` do not run when all of this is the same as the last time. A plan names
+what is not:
 
 | | |
 |---|---|
 | `input` | What the step before made |
 | `command` | The command line |
-| `tool` | The program: its file, and its `--version` |
+| `tool` | The program: its file, and its `--version`. For `protoc`, the plugin as well |
 | `platform` | The operating system and the processor |
 | `env` | The environment variables that the press names, such as `SDKROOT` and `NIX_LDFLAGS` for `cc` |
-| `file` | The files in `reads`, below |
+| `file`, `directory` | The files in `reads`, below |
 
 The compiler always runs, and gives a digest of what it
 wrote; a change of the source that does not change the output, such as a comment, stops there.
@@ -320,7 +322,10 @@ wrote; a change of the source that does not change the output, such as a comment
   )
   ```
 
-  `Contents` and `Variable` are of `Cidery.Core.Options`
+  `Contents` and `Variable` are of `Cidery.Core.Options`, and so is `Directory("config")`, for all the
+  files in a directory
+- `protoc` looks at all the files in the directory of `proto_module`. With a `buf.yaml` in a directory
+  above, which may name others, it always runs, until `BufCli` has them in `reads`
 - An environment variable that nobody names is not looked at, and neither is what a tool starts in
   turn, such as the `node` that runs a bundler
 - The system headers and the libraries are not looked at, nor are the `tsconfig.json` and the
@@ -359,7 +364,8 @@ turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
-| `make(step, request, inputs, options, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. `options` (`Cidery.Core.Options`) has the options of the pipeline and the environment variables that change what the tool makes, or is `NO_OPTIONS` |
+| `make(step, request, inputs, options, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. `options` (`Cidery.Core.Options`) has the options of the pipeline and the environment variables that change what the tool makes, or is `NO_OPTIONS`. Its `starts` are the programs that the tool starts in turn, such as a plugin |
+| `make_directory(step, request, inputs, options, out)` | A tool that makes the files in the directory `out`, such as a generator of code. As `make`, but it runs in a plan when something has changed, because the next steps need the files. `out` is empty when the tool starts. It fails if `out` has files that no step made |
 | `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |
@@ -368,8 +374,8 @@ turns a failure into `StepFailed`:
 `Workspace` opens a `File` (`locate`) and gives a directory for the output (`output`). What goes from
 one step to the next is a type with a `File` in it, such as `JsModule(file:, needs:)`, `Executable` or
 `WasmComponent` of `Cidery.Core.Artifacts`. A compiler returns one with `ws.made(path, id)`, where `id` tells
-what is in the output, or `text_file(step, path)`, which makes it from the contents. The steps after
-it are cached by `id`. `needs` are the packages that a JS module imports.
+what is in the output, or `text_file(step, path)` and `directory(step, path)`, which make it from the
+contents. The steps after it are cached by `id`. `needs` are the packages that a JS module imports.
 
 For an artifact of its own, such as a project of its language, a press has an `opaque` type with an `impl`
 of `Artifact`, and a step that looks at the path and makes one. Nobody else can.

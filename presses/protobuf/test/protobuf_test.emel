@@ -1,3 +1,6 @@
+import Std.FileSystem.{FileSystem}
+
+import Cidery.Core.Options.{Contents, Directory, Reading}
 import Cidery.Core.Testing.{Seen, exited, observe}
 import Cidery.Core.Workspace.{StepFailed}
 
@@ -6,7 +9,7 @@ import Lib.{BufCli, proto_module, protoc_emela}
 fn generate(path: String, code: Int) -> Seen {
   files = [("./proto/todo/v1/todo.proto", ""), ("./empty/README.md", "")]
   observe([], files, [("buf", exited(code, "", "bad syntax\n"))], || {
-    with BufCli(program: "buf", args: ["--verbose"]) {
+    with BufCli(program: "buf", args: ["--verbose"], reads: []) {
       (|| "#{protoc_emela(proto_module(path), "Pb").names.length()}")() escape {
         StepFailed(step:, message:) -> "#{step}: #{message}"
       }
@@ -18,9 +21,8 @@ fn generate(path: String, code: Int) -> Seen {
 fn buf_is_started_with_the_plugin() {
   seen = generate("proto", 0)
   assert seen.result == "0"
-  command = seen.commands.join("\n")
+  command = seen.commands.last().or("")
   assert command.starts_with("buf generate ./proto --template {")
-  assert command.contains("\"clean\":true")
   assert command.contains("\"local\":\"protoc-gen-emela\"")
   assert command.contains("\"opt\":[\"module=Pb\"]")
   assert command.ends_with(" --verbose")
@@ -31,4 +33,34 @@ fn what_is_wrong_is_the_failure() {
   assert generate("proto", 1).result == "buf: bad syntax"
   assert generate("empty", 0).result.contains("`empty` has no .proto files")
   assert generate("nowhere", 0).commands == []
+}
+
+## How often `buf` generates when a pipeline runs twice, with `more` files.
+fn runs(more: List[(String, String)], reads: List[Reading], change: Bool) -> Int {
+  files = [("./proto/todo.proto", "1"), ..more]
+  observe([], files, [], || {
+    with BufCli(program: "buf", args: [], reads:) {
+      (|| {
+        _ = protoc_emela(proto_module("proto"), "Pb")
+        fs <- FileSystem
+        if change { fs.write_text("./proto/new.proto", "") escape { _ -> panic("cannot write") } }
+        _ = protoc_emela(proto_module("proto"), "Pb")
+        ""
+      })() escape { StepFailed(message:, ..) -> message }
+    }
+  }).commands.filter(|command| command.starts_with("buf generate")).length()
+}
+
+@test
+fn buf_runs_again_when_a_file_has_changed() {
+  assert runs([], [], False) == 1
+  assert runs([], [], True) == 2
+}
+
+@test
+fn a_buf_yaml_above_may_name_any_file() {
+  above = [("../buf.yaml", "1")]
+  assert runs([("./buf.yaml", "1")], [], False) == 2
+  assert runs(above, [], False) == 2
+  assert runs(above, [Contents("../buf.yaml"), Directory("./proto")], False) == 1
 }

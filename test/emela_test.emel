@@ -10,7 +10,7 @@ import Core.Progress.{Progress}
 import Core.Runner.{Runner}
 import Core.Testing.{Seen, exited, observe}
 import Core.Workspace
-import Core.Workspace.{StepFailed, Workspace}
+import Core.Workspace.{File, StepFailed, Workspace}
 import Emela.{
   CompileFailed,
   EmelaCli,
@@ -18,12 +18,14 @@ import Emela.{
   TestPlan,
   emela_c,
   emela_check,
+  emela_format,
   emela_format_check,
   emela_js,
   emela_js_tests,
   emela_project,
 }
 import Core.Artifacts.{Artifact}
+import Core.Generated.{Generated}
 import Emela.TestReport
 import Emela.TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
 
@@ -249,4 +251,28 @@ fn a_plan_starts_with_the_path_as_it_is_written() {
   }
   assert shown("a/app") == "a/app\n"
   assert shown(".") == ".\n"
+}
+
+@test
+fn formatting_leaves_the_files_of_the_step_before() {
+  seen = observe(
+    [],
+    [("./gen/a.emel", "old"), ("./gen/b/c.txt", "text")],
+    [("emela", exited(0, "new", ""))],
+    || {
+      ws <- Workspace
+      fs <- FileSystem
+      read = |file: File, name: String| {
+        fs.read_text("#{ws.locate(file)}/#{name}") escape { _ -> "none" }
+      }
+      with EmelaCli(program: "emela", args: []) {
+        (|| {
+          from = Generated(dir: ws.file("gen"), names: ["a.emel", "b/c.txt"])
+          to = emela_format(from)
+          [read(from.dir, "a.emel"), read(to.dir, "a.emel"), read(to.dir, "b/c.txt")].join(" ")
+        })() escape { StepFailed(message:, ..) -> message }
+      }
+    },
+  )
+  assert seen.result == "old new text"
 }
