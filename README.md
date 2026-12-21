@@ -178,7 +178,8 @@ cidery                   # lists them
 cidery native            # runs one
 ```
 
-`cidery` is not needed to run a pipeline, only shorter. Without it, put the pipelines in a project next to it, such as `build/`:
+`cidery` is not needed to run a pipeline, only shorter. Without it, put the pipelines in a project next
+to your program, such as `build/`:
 
 ```
 my-app/

@@ -39,9 +39,10 @@ jobs:
           test "$(dist/cidery --version)" = "cidery ${GITHUB_REF_NAME#v}"
           grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Pome.toml
       - name: It makes and runs a pipeline
+        working-directory: ${{ runner.temp }}
         run: |
-          emela new "$RUNNER_TEMP/app"
-          cd "$RUNNER_TEMP/app"
+          emela new app
+          cd app
           "$GITHUB_WORKSPACE/dist/cidery" init "$GITHUB_WORKSPACE"
           "$GITHUB_WORKSPACE/dist/cidery" native
       - name: Pack
