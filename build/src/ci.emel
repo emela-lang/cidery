@@ -10,7 +10,7 @@ import Cidery.Emela.{
   emela_project,
 }
 import Cidery.Emela.TestReport.{read_tests, require_passed}
-import Cidery.Core.Checks.{check, checks, passed}
+import Cidery.Core.Checks.{check, checks, group, passed}
 import Cidery.Core.Exec.{exec}
 import Cidery.Core.Local.{Local}
 import CideryJs.Host.{node}
@@ -35,17 +35,19 @@ fn main() {
   with Local {
     checks(|| {
       POMES.each(|(path, targets)| {
-        check("#{path}: format", || emela_project(path) |> emela_format_check)
-        pome = check("#{path}: errors", || {
-          pome = emela_project(path)
-          emela_check(pome)
-          pome
-        })
-        targets.each(|target| {
-          target match {
-            Js     -> { _ = check("#{path}: tests on js", || on_js(passed(pome))) }
-            Native -> { _ = check("#{path}: tests on native", || on_native(passed(pome))) }
-          }
+        group(path, || {
+          check("format", || emela_project(path) |> emela_format_check)
+          pome = check("errors", || {
+            pome = emela_project(path)
+            emela_check(pome)
+            pome
+          })
+          targets.each(|target| {
+            target match {
+              Js     -> { _ = check("tests on js", || on_js(passed(pome))) }
+              Native -> { _ = check("tests on native", || on_native(passed(pome))) }
+            }
+          })
         })
       })
     })

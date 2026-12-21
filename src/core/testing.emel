@@ -30,6 +30,7 @@ pub fn observe(
   answers: List[(String, Output)],
   body: fn() -> String uses {
     Async,
+    Clock,
     FileSystem,
     Ink,
     Machine,

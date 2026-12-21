@@ -10,7 +10,7 @@ import Std.Queue.{Queue}
 import Std.Task
 
 import Blush
-import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red}
+import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red, yellow}
 
 import Core.Live
 import Core.Live.{ERASE, FRAME}
@@ -22,6 +22,10 @@ pub effect Progress {
   ## `step` has made `what` out of `from`, or what else `mark` says. `from` is `""` if it does not
   ## matter, and `about` is a detail or `""`.
   fn step(mark: Mark, what: String, from: String, step: String, about: String) -> ()
+  ## `name` has ended: a check, or a group of them. `about` is how. It is shown while `checking` too.
+  fn result(mark: Mark, name: String, about: String) -> ()
+  ## With `on`, only checks are shown from now on, and not the steps in them.
+  fn checking(on: Bool) -> ()
   ## Whether the steps that run now are shown, on lines that are drawn again. Without it, the fns
   ## below do nothing. Use them through `working`.
   fn live() -> Bool
@@ -35,8 +39,14 @@ pub effect Progress {
   fn clear() -> ()
 }
 
-## A step that runs since `start`.
-pub type Job(what: String, from: String, step: String, start: Instant) derive Eq
+## Work that runs since `start`. For a check, `what` is its group or itself, and `step` is the check in the
+## group or `""`.
+pub type Job(what: String, from: String, step: String, start: Instant, is_check: Bool) derive Eq
+
+## What runs now, and whether only checks are shown.
+pub type Board(jobs: List[Job], checking: Bool) derive Eq
+
+const EMPTY: Board = Board(jobs: [], checking: False)
 
 pub enum Mark {
   ## The step runs. `frame` is the one of its spinner.
@@ -45,14 +55,16 @@ pub enum Mark {
   Done
   ## The file of the step is still good.
   Kept
-  ## The step starts a program of the pipeline.
-  Started
+  ## A program of the pipeline has ended.
+  Ran
   ## The tool of the step has failed.
   Broken
+  ## Not done, because something before it failed.
+  Skipped
 }
 
 ## Writes to standard error, with styles if it is a terminal. On a terminal, the steps that run now
-## are below the log. The queue has one value, the list of those steps: taking it and putting it back
+## are below the log. The queue has one value, the board with those steps: taking it and putting it back
 ## does not suspend, so no other step sees it in between.
 pub handler ProgressToStderr(styled: Bool, live: Bool): Progress {
   init() {
@@ -70,38 +82,64 @@ pub handler ProgressToStderr(styled: Bool, live: Bool): Progress {
   }
 
   fn step(mark, what, from, step, about) {
+    queue <- Queue[Board]
+    board = queue.poll().or(EMPTY)
+    _ = queue.try_offer(board)
+    if !board.checking {
+      err <- Stderr
+      text = styled(self.styled, || line(mark, what, from, step, about))
+      err.print("#{if self.live { ERASE } else { "" }}#{text}\n")
+    }
+  }
+
+  fn result(mark, name, about) {
     err <- Stderr
-    text = styled_line(self.styled, mark, what, from, step, about)
+    text = styled(self.styled, || result_line(mark, name, about))
     err.print("#{if self.live { ERASE } else { "" }}#{text}\n")
+  }
+
+  fn checking(on) {
+    queue <- Queue[Board]
+    _ = queue.try_offer(Board(checking: on, ..queue.poll().or(EMPTY)))
   }
 
   fn live() { self.live }
 
   fn begin(job) {
-    queue <- Queue[List[Job]]
-    _ = queue.try_offer(queue.poll().or([]).append([job]))
+    queue <- Queue[Board]
+    board = queue.poll().or(EMPTY)
+    _ = queue.try_offer(Board(jobs: board.jobs.append([job]), ..board))
   }
 
   fn end(job) {
-    queue <- Queue[List[Job]]
-    _ = queue.try_offer(without(queue.poll().or([]), job))
+    queue <- Queue[Board]
+    board = queue.poll().or(EMPTY)
+    _ = queue.try_offer(Board(jobs: without(board.jobs, job), ..board))
     err <- Stderr
     err.print(ERASE)
   }
 
   fn redraw() {
-    queue <- Queue[List[Job]]
     clock <- Clock
     err <- Stderr
     now = clock.now()
-    jobs = queue.poll().or([])
-    _ = queue.try_offer(jobs)
+    queue <- Queue[Board]
+    board = queue.poll().or(EMPTY)
+    _ = queue.try_offer(board)
+    jobs = board.jobs.filter(|job| job.is_check == board.checking)
     err.print(
       Live.draw(
         jobs.map(|job| {
           ms = Duration.to_milliseconds(Instant.since(now, job.start))
           mark = Working(frame: Live.spinner(ms))
-          styled_line(self.styled, mark, job.what, job.from, job.step, seconds(ms))
+          styled(self.styled, || {
+            if job.is_check {
+              about = if job.step == "" { seconds(ms) } else { "#{job.step}  #{seconds(ms)}" }
+              result_line(mark, job.what, about)
+            } else {
+              line(mark, job.what, job.from, job.step, seconds(ms))
+            }
+          })
         }),
       ),
     )
@@ -120,6 +158,10 @@ pub handler Silent: Progress {
   fn warnings(_rendered) { () }
 
   fn step(_mark, _what, _from, _step, _about) { () }
+
+  fn result(_mark, _name, _about) { () }
+
+  fn checking(_on) { () }
 
   fn live() { False }
 
@@ -144,10 +186,25 @@ pub fn working[A, E, R](
 ) -> A
   fails E
   uses { Async, Clock, Progress, R } {
+  clock <- Clock
+  shown(Job(what:, from:, step:, start: clock.now(), is_check: False), work)
+}
+
+## `working` for the check `name` in `group`, which is `""` if it is in none.
+pub fn working_check[A, E, R](group: String, name: String, work: fn() -> A fails E uses { R }) -> A
+  fails E
+  uses { Async, Clock, Progress, R } {
+  clock <- Clock
+  (what, step) = if group == "" { (name, "") } else { (group, name) }
+  shown(Job(what:, from: "", step:, start: clock.now(), is_check: True), work)
+}
+
+fn shown[A, E, R](job: Job, work: fn() -> A fails E uses { R }) -> A
+  fails E
+  uses { Async, Clock, Progress, R } {
   progress <- Progress
   if progress.live() {
-    clock <- Clock
-    with Shown(job: Job(what:, from:, step:, start: clock.now())), tasks = Task.Group {
+    with Shown(job:), tasks = Task.Group {
       _ = tasks.start(spin)
       work()
     }
@@ -199,20 +256,37 @@ fn seconds(ms: Int64) -> String {
   "#{ms / 1000}.#{ms % 1000 / 100}s"
 }
 
+## How long it took since `start`: `0.4s`, `1m 12s`.
+pub fn taken(start: Instant) -> String uses { Clock } {
+  clock <- Clock
+  ms = Duration.to_milliseconds(Instant.since(clock.now(), start))
+  if ms < 60000 { seconds(ms) } else { "#{ms / 60000}m #{ms % 60000 / 1000}s" }
+}
+
 # ---- Lines ----
 
-fn styled_line(
-  styled: Bool,
-  mark: Mark,
-  what: String,
-  from: String,
-  step: String,
-  about: String,
-) -> String {
+fn styled(styled: Bool, text: fn() -> String uses { Ink }) -> String {
   if styled {
-    with Colored { line(mark, what, from, step, about) }
+    with Colored { text() }
   } else {
-    with Plain { line(mark, what, from, step, about) }
+    with Plain { text() }
+  }
+}
+
+## The line of a check or of a group of them. It is short, so that it fits into a narrow terminal.
+pub fn result_line(mark: Mark, name: String, about: String) -> String uses { Ink } {
+  (symbol, name) = marked(mark, name)
+  "#{symbol} #{pad_end(name, 22)}  #{dim(about)}"
+}
+
+fn marked(mark: Mark, what: String) -> (String, String) uses { Ink } {
+  mark match {
+    Working(frame:) -> (color(frame, 208), bold(what))
+    Done            -> ("✓" |> green |> bold, bold(what))
+    Kept            -> (dim("="), dim(what))
+    Ran             -> ("$" |> magenta |> bold, bold(what))
+    Broken          -> ("✗" |> red |> bold, bold(what))
+    Skipped         -> (yellow("-"), dim(what))
   }
 }
 
@@ -220,17 +294,24 @@ fn styled_line(
 ## lines of steps that run at the same time may come in any order.
 pub fn line(mark: Mark, what: String, from: String, step: String, about: String) -> String
   uses { Ink } {
-  (symbol, name) = mark match {
-    Working(frame:) -> (color(frame, 208), bold(what))
-    Done            -> ("✓" |> green |> bold, bold(what))
-    Kept            -> (dim("="), dim(what))
-    Started         -> ("$" |> magenta |> bold, bold(what))
-    Broken          -> ("✗" |> red |> bold, bold(what))
-  }
+  (symbol, name) = marked(mark, what)
   origin = if from == "" { "" } else { dim("← #{from}") }
   tool = color(step, 208)
   after = if about == "" { tool } else { "#{pad_end(tool, 11)}  #{dim(about)}" }
   "#{symbol} #{pad_end(name, 16)}  #{pad_end(origin, 14)}  #{after}"
+}
+
+## A path as a line shows it: a file that a step made by its name, and one of the project by its path, since
+## several projects may have the same name.
+pub fn place(path: String) -> String {
+  parts = path.split("/")
+  if path.starts_with("/") || parts.get(1) == Some(".cidery") {
+    file_name(path)
+  } else if path.starts_with("./") {
+    parts.drop(1).join("/")
+  } else {
+    path
+  }
 }
 
 ## The last part of a path.

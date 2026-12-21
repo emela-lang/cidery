@@ -7,7 +7,7 @@ import Std.Queue.{Queue}
 
 import Core.Machine.{SystemMachine}
 import Core.Plan.{Node}
-import Core.Progress.{Job, ProgressToStderr}
+import Core.Progress.{Board, ProgressToStderr}
 import Core.Runner.{OutputsOnDisk, RunOrPlan}
 import Core.Terminal.{StdoutInk, SystemTerminal}
 import Core.Workspace.{LocalWorkspace}
@@ -22,6 +22,6 @@ pub layer Local {
   OutputsOnDisk
   Queue[Node](capacity: 10000)
   LocalWorkspace(root: ".cidery")
-  Queue[List[Job]](capacity: 1)
+  Queue[Board](capacity: 1)
   ProgressToStderr
 }

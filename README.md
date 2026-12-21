@@ -310,10 +310,10 @@ the bundle. What happens on the way goes to standard error, a line for each thin
 ```
 ✓ main.mjs          ← app           emela        js, from 1 file
 = bundle.mjs        ← main.mjs      rolldown     unchanged
-$ bundle.mjs                        node
+$ bundle.mjs                        node         0.1s
 ```
 
-`✓` is made, `=` is still good, `$` is a program that starts, and `✗` is what failed. Each line makes
+`✓` is made, `=` is still good, `$` is a program that has ended, and `✗` is what failed. Each line makes
 sense by itself, so steps that run at the same time may write in any order.
 
 On a terminal, the steps that run now are below these lines, with a spinner and the time so far. They
@@ -329,6 +329,8 @@ A file, a pipe and a terminal with `TERM=dumb` get only the lines that stay.
 
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
 `FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
+
+Inside [`checks`](#checks-in-ci) the lines are of the checks, and not of the steps in them.
 
 ## Branches
 
@@ -370,15 +372,38 @@ with Local {
 }
 ```
 
-After what went wrong in full, there is a line for each:
+Each check that has ended has a line on standard error. On a terminal, the ones that run now are below.
+Then standard output has what went wrong in full, and the checks that did not pass:
 
 ```
-ok       format
+✓ format                  0.1s
+✗ tests                   2.3s
+✓ program                 1.2s
+- install                 needs tests  0.0s
+
+---- tests ----
+...
+
 FAILED   tests
-ok       program
 skipped  install  needs tests
 
-checks: FAILED. 2 passed; 1 failed; 1 skipped
+checks: FAILED. 2 passed; 1 failed; 1 skipped in 3.6s
+```
+
+`group` makes one line of several checks, such as those of a project. `build/src/ci.emel` has one for each
+Pome:
+
+```emela
+group("presses/js", || {
+  app = emela_project("presses/js")
+  check("format", || emela_format_check(app))
+  check("errors", || emela_check(app))
+})
+```
+
+```
+✓ presses/js              2 passed  0.3s
+⠹ presses/vite            errors  0.1s
 ```
 
 - A `check` counts by being called, so there is no list of them to forget one in. Without any, `checks`

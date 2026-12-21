@@ -3,7 +3,7 @@
 import Blush
 import Blush.{Colored, Plain}
 
-import Core.Progress.{Broken, Done, Kept, Started, file_name, line}
+import Core.Progress.{Broken, Done, Kept, Ran, file_name, line, place, result_line}
 
 @test
 fn a_line_tells_what_is_made_out_of_what() {
@@ -12,7 +12,9 @@ fn a_line_tells_what_is_made_out_of_what() {
       == "✓ main              ← main.c        cc           1.2s"
     assert line(Kept, "main", "main.c", "cc", "unchanged")
       == "= main              ← main.c        cc           unchanged"
-    assert line(Started, "a.mjs", "", "node", "") == "$ a.mjs                             node"
+    assert line(Ran, "a.mjs", "", "node", "0.2s")
+      == "$ a.mjs                             node         0.2s"
+    assert result_line(Done, "presses/js", "4 passed") == "✓ presses/js              4 passed"
     assert line(Broken, "main", "main.c", "cc", "") == "✗ main              ← main.c        cc"
   }
 }
@@ -30,4 +32,10 @@ fn styles_do_not_change_the_text() {
 @test
 fn a_file_is_shown_by_its_name() {
   assert ["./a/b.c", "b.c"].map(file_name) == ["b.c", "b.c"]
+}
+
+@test
+fn a_project_is_shown_by_its_path() {
+  assert ["./presses/js", "./.cidery/cc-1/main", "/tmp/x/main", "."].map(place)
+    == ["presses/js", "main", "main", "."]
 }
