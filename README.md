@@ -169,8 +169,7 @@ It is for a tool that makes one file. `tar` above is a step as any other: in a P
 
 ## Start
 
-Cidery is an experiment, and has no release yet: until then, start with
-[Before the first release](#before-the-first-release).
+Cidery is an experiment, and needs Emela 0.29.2 or later.
 
 To build a program of your own, put the pipelines in a project next to it, such as `build/`:
 
@@ -218,18 +217,6 @@ cd examples/pipelines
 emela pome install
 emela run src/bundle.emel
 emela run src/test_native.emel
-```
-
-### Before the first release
-
-Cidery needs Emela 0.29.2 or later. Until Cidery has a release of its own, `build/Pome.toml` also needs a
-`[replace]` that points to a clone of this repository, here one next to `my-app`. `cidery init ../cidery`
-writes it:
-
-```toml
-[replace]
-"github.com/emela-lang/cidery" = { path = "../../cidery" }
-"github.com/emela-lang/cidery/presses/js" = { path = "../../cidery/presses/js" }
 ```
 
 ## The command `cidery`
