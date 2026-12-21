@@ -16,7 +16,7 @@ fn commands(id: Option[String], change: fn() -> () uses { FileSystem }) -> List[
       libs: ["-lm"],
       executable: "main",
     )
-    with CcCli(program: "cc", args: ["-g"]) {
+    with CcCli(program: "cc", args: ["-g"], reads: []) {
       (|| {
         _ = cc(unit)
         change()

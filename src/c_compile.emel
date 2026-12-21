@@ -8,6 +8,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Kinds.{Executable}
+import Options.{Options, with_options}
 import Runner.{Runner}
 import Workspace
 import Workspace.{File, StepFailed, Workspace}
@@ -31,16 +32,19 @@ pub type CUnit(
 pub effect CCompile {
   ## Compiles and links `unit`.
   suspend fn executable(unit: CUnit) -> Executable fails StepFailed
+  ## The files that it reads to compile `unit`, without the headers of the system. `[]` if it cannot
+  ## tell, as for a unit with errors.
+  suspend fn reads(unit: CUnit) -> List[String] fails StepFailed
 }
 
 ## `cc` from PATH.
-pub layer Cc { CcCli(program: "cc", args: []) }
+pub layer Cc { CcCli(program: "cc", args: [], reads: []) }
 
 ## Runs a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script).
 ## `program` is its name on PATH or its path, and `args` come after the sources and the libraries,
-## where they take precedence.
-pub handler CcCli(program: String, args: List[String]): CCompile {
-  init(program: String, args: List[String]) { Self(program:, args:) }
+## where they take precedence. `reads` are the files that it reads because of `args` (Cidery.Options).
+pub handler CcCli(program: String, args: List[String], reads: List[String]): CCompile {
+  init(program: String, args: List[String], reads: List[String]) { Self(program:, args:, reads:) }
 
   suspend fn executable(unit, resume) {
     ws <- Workspace
@@ -50,27 +54,43 @@ pub handler CcCli(program: String, args: List[String]): CCompile {
     request = Command.in_dir(Command.new(self.program, args), dir)
     id = Workspace.own_id(unit.dir) match {
       Some(id) -> Some(id)
-      None -> {
-        ask = List.flatten([unit.flags, ["-MM"], unit.sources, self.args])
-        identity(runner.ask("cc", Command.in_dir(Command.new(self.program, ask), dir)), dir)
-      }
+      None     -> identity(files_of(self.program, self.args, unit))
     }
     # The unit under the name of its first source, which is what the compiler of Emela has made.
     main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
+    options = Options(args: self.args, reads: self.reads, defaults: [])
+    main = with_options("cc", main, dir, options)
     file = runner.make("cc", request, [main], Path.join(dir, unit.executable))
     resume(Executable(file:))
   }
+
+  suspend fn reads(unit, resume) { resume(files_of(self.program, self.args, unit)) }
 }
 
-## Tells what is in the files that `cc -MM` names in `output`: every file that the compiler would read,
-## without the headers of the system. None if it failed, as the compiler then will with a message.
-fn identity(output: Output, dir: String) -> Option[String] uses { FileSystem } {
+## The files that `cc -MM` names: every one that the compiler would read, without the headers of the
+## system. `[]` if it failed, as the compiler then will with a message.
+fn files_of(program: String, args: List[String], unit: CUnit) -> List[String]
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  dir = ws.locate(unit.dir)
+  ask = List.flatten([unit.flags, ["-MM"], unit.sources, args])
+  output = runner.ask("cc", Command.in_dir(Command.new(program, ask), dir))
+  if Command.success(output) {
+    dependencies(output.stdout |> Bytes.decode_utf8 |> Option.or("")).map(
+      |file| if file.starts_with("/") { file } else { Path.join(dir, file) },
+    )
+  } else {
+    []
+  }
+}
+
+## Tells what is in `files`. None if there are none, or one cannot be read.
+fn identity(files: List[String]) -> Option[String] uses { FileSystem } {
   fs <- FileSystem
-  rules = output.stdout |> Bytes.decode_utf8 |> Option.or("")
-  files = dependencies(rules)
-  paths = files.map(|file| if file.starts_with("/") { file } else { Path.join(dir, file) })
-  texts = paths.filter_map(|path| (|| Some(fs.read_text(path)))() escape { _ -> None })
-  if Command.success(output) && files != [] && texts.length() == files.length() {
+  texts = files.filter_map(|path| (|| Some(fs.read_text(path)))() escape { _ -> None })
+  if files != [] && texts.length() == files.length() {
     Some(Workspace.digest(files.append(texts)))
   } else {
     None

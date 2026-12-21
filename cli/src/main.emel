@@ -108,7 +108,7 @@ fn main() -> ExitCode {
             Some(pipeline) -> {
               building = || err.print_line("building the pipeline `#{name}`")
               handover <- Handover
-              path = Ready.executable(pipeline, directory, building)
+              path = Ready.executable(pipeline, directory, Ready.compilers(), building)
               reason = handover.become(path, args)
               err.print_line("error: cannot start `#{path}`: #{reason}")
               EXIT_FAILURE

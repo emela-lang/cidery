@@ -28,10 +28,13 @@ bundler, from your PATH:
 
 | `with` | Other options |
 |---|---|
-| `Rolldown` | `RolldownCli(program:, minify:, args:)` |
-| `Esbuild` | `EsbuildCli(program:, minify:, args:)` |
-| `BunBuild` | `BunBuildCli(program:, minify:, args:)` |
-| `Webpack`, with webpack-cli | `WebpackCli(program:, minify:, args:)` |
+| `Rolldown` | `RolldownCli(program:, minify:, args:, reads:)` |
+| `Esbuild` | `EsbuildCli(program:, minify:, args:, reads:)` |
+| `BunBuild` | `BunBuildCli(program:, minify:, args:, reads:)` |
+| `Webpack`, with webpack-cli | `WebpackCli(program:, minify:, args:, reads:)` |
+
+`args` are added to the command line. `reads` are the files that the bundler reads because of them, such
+as the one of `--config`: without `reads`, it then always runs.
 
 For another bundler, write a handler of `Bundler` with `bundle_with`. It has to find packages in
 `node_modules`. Rollup does so only with a plugin: without it, it leaves the import in the bundle and

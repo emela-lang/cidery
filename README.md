@@ -42,7 +42,7 @@ has a file for each target, for another bundler and for tests.
 - A plan and a run are the same program. There is no phase of configuration before the work
 - It works in an ordinary directory, with the tools on your PATH. There is no store and no sandbox
 - When Cidery does not know all that a step reads, the step runs. An old result is worse than a slow
-  one. [What runs again](#what-runs-again) has the cases where this does not hold yet
+  one. [What runs again](#what-runs-again) has the few cases where this does not hold
 
 A step takes something that a step before it made, or makes something for the next one. What does
 neither is not for Cidery:
@@ -73,7 +73,7 @@ pipelines next to Cidery:
 | [`plugins/protobuf`](plugins/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
-Each has a handler for other options, such as `RolldownCli(program:, minify:, args:)` in place of
+Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
 `Rolldown`. `Emela` has no privilege: it uses the rest of Cidery as a plugin in another Pome does.
 
 There are two kinds:
@@ -175,9 +175,10 @@ cidery native
 | `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
 
 It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
-Cidery or of a plugin, its `Pome.toml` or its `Pome.lock` has changed. Otherwise the executable starts
-without the compiler. Headers of the C files and a newer `emela` are not looked at: delete `.cidery`
-after those.
+Cidery or of a plugin, its `Pome.toml` or its `Pome.lock` has changed, or a header that its C files
+include, or the version of `emela` or `cc`. Otherwise the executable starts without the compiler. An
+`emela` that was built from changed sources without a commit may have the same version: delete
+`.cidery` after that.
 
 ## Tools
 
@@ -292,9 +293,21 @@ wrote; a change of the source that does not change the output, such as a comment
   later steps always run
 - So they do after a program that imports a package, until `with_module` provides it, and after a
   `js_file`
-- The files that the arguments of a handler name (`--config`), the system headers and the libraries
-  are not looked at, and neither is a change made by hand in `.cidery`. Delete `.cidery` to make
-  everything again
+- A step whose `args` have `--config` or name a file always runs, because that file may read others. So
+  does one of a tool that finds such a file by itself, as webpack does. With `reads`, which are all of
+  these files, it runs when one of them has changed:
+
+  ```emela
+  RolldownCli(
+    program: "rolldown",
+    minify: True,
+    args: ["--config", "rolldown.config.mjs"],
+    reads: ["rolldown.config.mjs"],
+  )
+  ```
+- The system headers and the libraries are not looked at, nor are the `tsconfig.json` and the
+  `package.json` that a bundler finds by itself, or a change made by hand in `.cidery`. Delete
+  `.cidery` after those
 
 ## Writing a plugin
 
@@ -308,7 +321,7 @@ turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
-| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads |
+| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. For options of the pipeline, pass one through `with_options` of `Cidery.Options` |
 | `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |

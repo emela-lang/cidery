@@ -5,9 +5,11 @@
 # handler, so a pipeline does not change when the bundler does.
 
 import Std.Command
+import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Cidery.Kinds.{Artifact, JsModule}
+import Cidery.Options.{Options, with_options}
 import Cidery.Runner.{Runner}
 import Cidery.Workspace.{StepFailed, Workspace}
 
@@ -25,31 +27,49 @@ pub effect Bundler {
 
 # ---- Bundlers from PATH, which minify ----
 
-pub layer Rolldown { RolldownCli(program: "rolldown", minify: True, args: []) }
+pub layer Rolldown { RolldownCli(program: "rolldown", minify: True, args: [], reads: []) }
 
-pub layer Esbuild { EsbuildCli(program: "esbuild", minify: True, args: []) }
+pub layer Esbuild { EsbuildCli(program: "esbuild", minify: True, args: [], reads: []) }
 
-pub layer BunBuild { BunBuildCli(program: "bun", minify: True, args: []) }
+pub layer BunBuild { BunBuildCli(program: "bun", minify: True, args: [], reads: []) }
 
-pub layer Webpack { WebpackCli(program: "webpack", minify: True, args: []) }
+pub layer Webpack { WebpackCli(program: "webpack", minify: True, args: [], reads: []) }
 
-# ---- With other options: `args` are added at the end of the command line ----
+# ---- With other options ----
+#
+# `args` are added at the end of the command line. `reads` are the files that the bundler reads because
+# of them, such as the one of `--config`. Without `reads`, a bundler with such a file always runs.
 
-pub handler RolldownCli(program: String, minify: Bool, args: List[String]): Bundler {
-  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+pub handler RolldownCli(
+  program: String,
+  minify: Bool,
+  args: List[String],
+  reads: List[String],
+): Bundler {
+  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+    Self(program:, minify:, args:, reads:)
+  }
 
   suspend fn bundle(entry, resume) {
     flags = ["--platform", "node", "--format", "esm", ..flag(self.minify, "--minify")]
+    options = Options(args: self.args, reads: self.reads, defaults: [])
     resume(
-      bundle_with("rolldown", self.program, entry, |path, out| {
+      bundle_with("rolldown", self.program, entry, options, |path, out| {
         List.flatten([[path, "--file", out], flags, self.args])
       }),
     )
   }
 }
 
-pub handler EsbuildCli(program: String, minify: Bool, args: List[String]): Bundler {
-  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+pub handler EsbuildCli(
+  program: String,
+  minify: Bool,
+  args: List[String],
+  reads: List[String],
+): Bundler {
+  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+    Self(program:, minify:, args:, reads:)
+  }
 
   suspend fn bundle(entry, resume) {
     flags = [
@@ -58,37 +78,63 @@ pub handler EsbuildCli(program: String, minify: Bool, args: List[String]): Bundl
       "--log-level=warning",
       ..flag(self.minify, "--minify"),
     ]
+    options = Options(args: self.args, reads: self.reads, defaults: [])
     resume(
-      bundle_with("esbuild", self.program, entry, |path, out| {
+      bundle_with("esbuild", self.program, entry, options, |path, out| {
         List.flatten([[path, "--bundle", "--outfile=#{out}"], flags, self.args])
       }),
     )
   }
 }
 
-pub handler BunBuildCli(program: String, minify: Bool, args: List[String]): Bundler {
-  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+pub handler BunBuildCli(
+  program: String,
+  minify: Bool,
+  args: List[String],
+  reads: List[String],
+): Bundler {
+  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+    Self(program:, minify:, args:, reads:)
+  }
 
   suspend fn bundle(entry, resume) {
     flags = ["--target=node", "--format=esm", ..flag(self.minify, "--minify")]
+    options = Options(args: self.args, reads: self.reads, defaults: ["bunfig.toml"])
     resume(
-      bundle_with("bun", self.program, entry, |path, out| {
+      bundle_with("bun", self.program, entry, options, |path, out| {
         List.flatten([["build", path, "--outfile=#{out}"], flags, self.args])
       }),
     )
   }
 }
 
-## webpack with webpack-cli. A `webpack.config.js` in the working directory is read as well, and is
-## not among what a change is looked for in.
-pub handler WebpackCli(program: String, minify: Bool, args: List[String]): Bundler {
-  init(program: String, minify: Bool, args: List[String]) { Self(program:, minify:, args:) }
+## Where webpack looks for its configuration.
+const WEBPACK_CONFIGS: List[String] = ["js", "mjs", "cjs", "ts", "mts", "cts"].flat_map(|suffix| {
+  [
+    "webpack.config.#{suffix}",
+    ".webpack/webpack.config.#{suffix}",
+    ".webpack/webpackfile.#{suffix}",
+  ]
+})
+
+## webpack with webpack-cli. It reads a `webpack.config.js` in the working directory as well, which
+## belongs in `reads`.
+pub handler WebpackCli(
+  program: String,
+  minify: Bool,
+  args: List[String],
+  reads: List[String],
+): Bundler {
+  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+    Self(program:, minify:, args:, reads:)
+  }
 
   suspend fn bundle(entry, resume) {
     format = ["--target", "node22", "--output-module", "--output-library-type", "module"]
     mode = ["--mode", "production", ..flag(!self.minify, "--no-optimization-minimize")]
+    options = Options(args: self.args, reads: self.reads, defaults: WEBPACK_CONFIGS)
     resume(
-      bundle_with("webpack", self.program, entry, |path, out| {
+      bundle_with("webpack", self.program, entry, options, |path, out| {
         (dir, file) = split_path(out)
         place = ["build", "--entry", path, "--output-path", dir, "--output-filename", file]
         List.flatten([place, format, mode, self.args])
@@ -100,18 +146,20 @@ pub handler WebpackCli(program: String, minify: Bool, args: List[String]): Bundl
 # ---- For the handler of another bundler ----
 
 ## Runs `program` with the arguments that `args` makes of the path of `entry` and the one of the file
-## to write.
+## to write. `options` are what the pipeline added to them.
 pub fn bundle_with(
   step: String,
   program: String,
   entry: JsModule,
+  options: Options,
   args: fn(String, String) -> List[String],
-) -> JsModule fails StepFailed uses { Runner, Workspace } {
+) -> JsModule fails StepFailed uses { FileSystem, Runner, Workspace } {
   ws <- Workspace
   runner <- Runner
   path = ws.locate(entry.file)
   out = Path.join(ws.output(step, [program, ..args(path, "bundle.mjs")]), "bundle.mjs")
-  file = runner.make(step, Command.new(program, args(path, out)), [Artifact.file(entry)], out)
+  input = with_options(step, Artifact.file(entry), ".", options)
+  file = runner.make(step, Command.new(program, args(path, out)), [input], out)
   JsModule(file:, needs: [])
 }
 

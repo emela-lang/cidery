@@ -1,0 +1,61 @@
+# The options that a pipeline gives to a tool may name files that the tool reads, such as the one of
+# `--config`. Nothing tells what such a file reads in turn, so a step with one always runs, until the
+# pipeline says what there is to look at.
+
+import Std.FileSystem.{FileSystem}
+import Std.Path
+
+import Workspace
+import Workspace.{File, StepFailed, Workspace, text_file}
+
+## `args` are added to the command line of the tool, and run in the directory of the tool.
+##
+## `reads` are all the files that the tool reads because of its options, relative to the working
+## directory of the pipeline: the one of `--config`, and those that it imports. `[]` says nothing about
+## them.
+##
+## `defaults` are the files that the tool reads without an option, if they are there.
+pub type Options(args: List[String], reads: List[String], defaults: List[String])
+
+## `input`, as something that has changed when a file in `options.reads` has. If `reads` is `[]` and the
+## tool reads a file because of its options, nothing tells what is in it. The tool runs in `dir`.
+pub fn with_options(step: String, input: File, dir: String, options: Options) -> File
+  fails StepFailed
+  uses { FileSystem, Workspace } {
+  if options.reads != [] {
+    ids = options.reads.filter_map(|path| Workspace.own_id(text_file(step, path)))
+    id = Workspace.own_id(input).map(|id| {
+      Workspace.digest(List.flatten([[id], options.reads, ids]))
+    })
+    Workspace.with_id(input, id)
+  } else if names_a_file(options, dir) {
+    Workspace.with_id(input, None)
+  } else {
+    input
+  }
+}
+
+fn names_a_file(options: Options, dir: String) -> Bool uses { FileSystem } {
+  fs <- FileSystem
+  words = options.args.flat_map(words)
+  is_there = |path: String| {
+    fs.exists(if path.starts_with("/") || dir == "." { path } else { Path.join(dir, path) })
+  }
+  # `--config` without a path looks for a file by itself.
+  is_config = |word: String| word == "--config" || word == "-c"
+  words.any(is_config) || options.defaults.any(is_there) || words.any(is_there)
+}
+
+## What may be a path in `arg`: `x` in `x`, `@x`, `--config=x` and `--inject:x`.
+fn words(arg: String) -> List[String] {
+  parts = arg.split("=").flat_map(|part| part.split(":")).flat_map(|part| part.split("@"))
+  [arg, ..parts].filter(|word| word != "")
+}
+
+@test
+fn paths_are_found_in_options() {
+  assert words("a.js") == ["a.js", "a.js"]
+  assert words("--config=a.js") == ["--config=a.js", "--config", "a.js"]
+  assert words("--inject:./a.js") == ["--inject:./a.js", "--inject", "./a.js"]
+  assert words("@a.txt") == ["@a.txt", "a.txt"]
+}

@@ -1,3 +1,4 @@
+import Std.Command
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
@@ -5,7 +6,7 @@ import Cidery.CCompile.{CCompile, CUnit, Cc}
 import Cidery.Emela.{Checked, CompileFailed, EmelaCompile, Tests}
 import Cidery.Kinds.{JsModule, WasmComponent}
 import Cidery.Runner.{Runner}
-import Cidery.Testing.{observe}
+import Cidery.Testing.{exited, observe}
 import Cidery.Workspace.{StepFailed, Workspace}
 
 import Init
@@ -67,6 +68,8 @@ handler Fake: EmelaCompile {
 
   suspend fn c(_source, resume) {
     ws <- Workspace
+    runner <- Runner
+    _ = runner.ask("emela", Command.new("emela", ["compile"]))
     resume(
       CUnit(
         dir: ws.file("out"),
@@ -99,31 +102,37 @@ handler Unheard: Stderr {
   fn print_line(_text) { () }
 }
 
-## How often the C compiler runs when the pipeline is started, `change` happens, and it is started
+## How often the pipeline is compiled when the pipeline is started, `change` happens, and it is started
 ## again.
 fn builds(change: fn() -> () uses { FileSystem }) -> Int {
+  builds_with("1", change)
+}
+
+## `builds`, where the second start is with the compilers `next`. The first is with "1".
+fn builds_with(next: String, change: fn() -> () uses { FileSystem }) -> Int {
   files = [
     ("./build/src/a.emel", "1"),
     ("build/Pome.toml", "1"),
     ("build/Pome.lock", "1"),
     ("./lib.emel", "1"),
     ("/host.c", "1"),
+    ("/host.h", "1"),
     ("out/main.c", ""),
     ("./out/main", "made"),
   ]
   pipeline = Pipeline(name: "a", path: "build/src/a.emel", about: "")
-  observe([], files, [], || {
+  observe([], files, [("cc", exited(0, "host.o: /host.c /host.h\n", ""))], || {
     with Fake, Cc, Unheard {
       (|| {
-        _ = Ready.executable(pipeline, "build", || ())
+        _ = Ready.executable(pipeline, "build", "1", || ())
         change()
-        Ready.executable(pipeline, "build", || ())
+        Ready.executable(pipeline, "build", next, || ())
       })() escape {
         CompileFailed(rendered:, ..) -> rendered
         StepFailed(message:, ..)     -> message
       }
     }
-  }).commands.filter(|command| command.contains(" -o ")).length()
+  }).commands.filter(|command| command == "emela compile").length()
 }
 
 fn write(path: String) -> () uses { FileSystem } {
@@ -138,6 +147,8 @@ fn an_executable_is_built_again_when_it_has_to_be() {
   assert builds(|| write("./lib.emel")) == 2
   assert builds(|| write("build/Pome.lock")) == 2
   assert builds(|| write("/host.c")) == 2
+  assert builds(|| write("/host.h")) == 2
+  assert builds_with("2", || ()) == 2
   assert builds(|| write("unrelated.emel")) == 1
 }
 

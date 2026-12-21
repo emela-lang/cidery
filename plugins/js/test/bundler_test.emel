@@ -2,6 +2,7 @@ import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 
 import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundle}
+import Cidery.Kinds.{JsModule}
 import Cidery.Runner.{Runner}
 import Modules.{js_file}
 import Cidery.Testing.{Seen, exited, observe}
@@ -17,7 +18,9 @@ fn outcome() -> String uses { Bundler, FileSystem, Runner, Workspace } {
 @test
 fn rolldown_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with RolldownCli(program: "rolldown", minify: True, args: ["--sourcemap"]) { outcome() }
+    with RolldownCli(program: "rolldown", minify: True, args: ["--sourcemap"], reads: []) {
+      outcome()
+    }
   })
   flags = "--platform node --format esm --minify --sourcemap"
   assert seen.commands == ["rolldown ./in/main.mjs --file #{seen.result} #{flags}"]
@@ -26,7 +29,7 @@ fn rolldown_is_started_with_its_arguments() {
 @test
 fn esbuild_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with EsbuildCli(program: "esbuild", minify: False, args: []) { outcome() }
+    with EsbuildCli(program: "esbuild", minify: False, args: [], reads: []) { outcome() }
   })
   flags = "--platform=node --format=esm --log-level=warning"
   assert seen.commands == ["esbuild ./in/main.mjs --bundle --outfile=#{seen.result} #{flags}"]
@@ -35,7 +38,7 @@ fn esbuild_is_started_with_its_arguments() {
 @test
 fn bun_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with BunBuildCli(program: "bun", minify: True, args: []) { outcome() }
+    with BunBuildCli(program: "bun", minify: True, args: [], reads: []) { outcome() }
   })
   flags = "--target=node --format=esm --minify"
   assert seen.commands == ["bun build ./in/main.mjs --outfile=#{seen.result} #{flags}"]
@@ -44,7 +47,7 @@ fn bun_is_started_with_its_arguments() {
 @test
 fn webpack_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with WebpackCli(program: "webpack", minify: False, args: []) { outcome() }
+    with WebpackCli(program: "webpack", minify: False, args: [], reads: []) { outcome() }
   })
   dir = seen.result.split("/bundle.mjs").join("")
   place = "--entry ./in/main.mjs --output-path #{dir} --output-filename bundle.mjs"
@@ -55,7 +58,7 @@ fn webpack_is_started_with_its_arguments() {
 
 fn failed(output: Output) -> Seen {
   observe([], [("./in/main.mjs", "")], [("esbuild", output)], || {
-    with EsbuildCli(program: "esbuild", minify: True, args: []) { outcome() }
+    with EsbuildCli(program: "esbuild", minify: True, args: [], reads: []) { outcome() }
   })
 }
 
@@ -63,4 +66,29 @@ fn failed(output: Output) -> Seen {
 fn what_the_bundler_wrote_is_the_failure() {
   assert failed(exited(1, "progress", "bad source\n")).result == "esbuild: bad source"
   assert failed(exited(1, "bad source\n", "")).result == "esbuild: bad source"
+}
+
+## How often esbuild runs, of two times, on a program that does not change.
+fn runs(args: List[String], reads: List[String]) -> Int {
+  files = [("./in/main.mjs", ""), ("options.json", "1")]
+  observe([], files, [], || {
+    with EsbuildCli(program: "esbuild", minify: True, args:, reads:) {
+      (|| {
+        ws <- Workspace
+        fs <- FileSystem
+        entry = JsModule(file: ws.made("in/main.mjs", Some("1")), needs: [])
+        out = ws.locate(bundle(entry).file)
+        # No program starts, so nothing has written it.
+        fs.write_text(out, "") escape { _ -> panic("cannot write") }
+        ws.locate(bundle(entry).file)
+      })() escape { StepFailed(message:, ..) -> message }
+    }
+  }).commands.filter(|command| command.contains("--bundle")).length()
+}
+
+@test
+fn a_file_in_the_options_is_looked_at_when_reads_has_it() {
+  assert runs(["--sourcemap"], []) == 1
+  assert runs(["--tsconfig=options.json"], []) == 2
+  assert runs(["--tsconfig=options.json"], ["options.json"]) == 1
 }

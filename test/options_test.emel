@@ -1,0 +1,70 @@
+import Std.FileSystem.{FileSystem}
+
+import Options.{Options, with_options}
+import Testing.{observe}
+import Workspace
+import Workspace.{StepFailed, Workspace}
+
+const FILES: List[(String, String)] = [("a.config", "1"), ("b.mjs", "1"), ("/abs.config", "1")]
+
+fn options(args: List[String], reads: List[String]) -> Options {
+  Options(args:, reads:, defaults: ["default.config"])
+}
+
+## The `id` of an input with the id `1` and `options`, before and after `b.mjs` has changed.
+fn ids(options: Options, files: List[(String, String)]) -> (String, String) {
+  id = |change: Bool| {
+    observe([], files, [], || {
+      fs <- FileSystem
+      ws <- Workspace
+      if change { fs.write_text("b.mjs", "2") escape { _ -> panic("cannot write") } }
+      (|| {
+        input = with_options("tool", ws.made("in", Some("1")), ".", options)
+        Workspace.own_id(input).or("unknown")
+      })() escape { StepFailed(message:, ..) -> message }
+    }).result
+  }
+  (id(False), id(True))
+}
+
+@test
+fn options_without_files_change_nothing() {
+  assert ids(options([], []), FILES) == ("1", "1")
+  assert ids(options(["--sourcemap", "--config-name=x", "--define:a=b"], []), FILES) == ("1", "1")
+}
+
+@test
+fn a_file_that_is_not_in_reads_is_unknown() {
+  [
+    ["--config", "a.config"],
+    ["--config=a.config"],
+    ["--inject:a.config"],
+    ["@a.config"],
+    ["/abs.config"],
+    ["--config"],
+    ["-c"],
+  ].each(|args| {
+    assert ids(options(args, []), FILES) == ("unknown", "unknown")
+  })
+}
+
+@test
+fn a_file_that_the_tool_finds_by_itself_is_unknown() {
+  files = FILES.append([("default.config", "1")])
+  assert ids(options([], []), files) == ("unknown", "unknown")
+}
+
+@test
+fn files_in_reads_tell_by_their_contents() {
+  args = ["--config", "a.config"]
+  (before, after) = ids(options(args, ["a.config", "b.mjs"]), FILES)
+  assert before != after
+  assert before != "unknown" && after != "unknown"
+  (before, after) = ids(options(args, ["a.config"]), FILES)
+  assert before == after && before != "unknown"
+}
+
+@test
+fn a_file_in_reads_has_to_be_there() {
+  assert ids(options([], ["none"]), FILES) == ("cannot read `none`", "cannot read `none`")
+}
