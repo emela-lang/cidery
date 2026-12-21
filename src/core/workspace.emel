@@ -9,8 +9,8 @@ import Std.FileSystem.{FileSystem, FileAccessDenied, NotADirectory, FileSystemFa
 import Std.Bytes
 import Std.Path
 
-## A file or a directory that a step reads or has made. What kind of thing is in it is a type of
-## Kinds. It has neither Eq nor Show, so a pipeline cannot tell two files apart.
+## A file or a directory that a step reads or has made. What is in it is told by a type of
+## Core.Artifacts. It has neither Eq nor Show, so a pipeline cannot tell two files apart.
 ##
 ## `id` tells what is in it: two files with the same `id` have the same contents. It is None for
 ## a file that no step made, because nothing tells what a tool reads besides it.

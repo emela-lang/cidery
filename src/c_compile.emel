@@ -7,7 +7,7 @@ import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
-import Core.Kinds.{Executable}
+import Core.Artifacts.{Executable}
 import Core.Options.{Options, with_options}
 import Core.Runner.{Runner}
 import Core.Workspace

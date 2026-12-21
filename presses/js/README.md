@@ -59,4 +59,4 @@ with a module of MoonBit.
 It gives the named exports, and not the default export. What it gave stays in `.cidery`, so a pipeline
 that forgets `with_module` may still find the package there.
 
-See the README of Cidery for how to start. The Pome is `github.com/emela-lang/cidery/plugins/js`.
+See the README of Cidery for how to start. The Pome is `github.com/emela-lang/cidery/presses/js`.

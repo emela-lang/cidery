@@ -2,7 +2,7 @@ import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 
 import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundle}
-import Cidery.Core.Kinds.{JsModule}
+import Cidery.Core.Artifacts.{JsModule}
 import Cidery.Core.Runner.{Runner}
 import Modules.{js_file}
 import Cidery.Core.Testing.{Seen, exited, observe}

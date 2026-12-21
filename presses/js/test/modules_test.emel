@@ -3,7 +3,7 @@
 import Std.FileSystem.{FileSystem}
 
 import Modules.{js_file, with_module}
-import Cidery.Core.Kinds.{Artifact, JsModule}
+import Cidery.Core.Artifacts.{Artifact, JsModule}
 import Cidery.Core.Testing.{observe}
 import Cidery.Core.Workspace
 import Cidery.Core.Workspace.{File, StepFailed, Workspace}

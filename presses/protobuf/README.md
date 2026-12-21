@@ -25,4 +25,4 @@ fn main() {
 `examples/protobuf` gets them with [mise](https://mise.jdx.dev). `BufCli(program:, args:)` takes other
 options. The effect `Protoc` is for a handler of another compiler.
 
-The Pome is `github.com/emela-lang/cidery/plugins/protobuf`. See the README of Cidery for how to start.
+The Pome is `github.com/emela-lang/cidery/presses/protobuf`. See the README of Cidery for how to start.

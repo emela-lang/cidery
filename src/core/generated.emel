@@ -8,7 +8,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 import Std.Process.{EXIT_SUCCESS, ExitCode}
 
-import Core.Kinds.{Artifact}
+import Core.Artifacts.{Artifact}
 import Core.Runner.{Runner}
 import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}

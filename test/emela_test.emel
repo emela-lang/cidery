@@ -23,7 +23,7 @@ import Emela.{
   emela_js_tests,
   emela_project,
 }
-import Core.Kinds.{Artifact}
+import Core.Artifacts.{Artifact}
 import Emela.TestReport
 import Emela.TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
 

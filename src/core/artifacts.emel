@@ -1,5 +1,5 @@
-# What goes from one step to the next: a file, and what kind of thing is in it. A step takes the
-# kind that it can use, so steps in the wrong order are a type error.
+# What goes from one step to the next: an artifact, which is a file with a type that tells what is in
+# it. A step takes the type that it can use, so steps in the wrong order are a type error.
 
 import Core.Workspace
 import Core.Workspace.{File}
