@@ -27,7 +27,7 @@ fn core_imports_no_press() {
 @test
 fn the_presses_in_other_pomes_need_only_core() {
   with Process {
-    ["presses/js/src", "presses/protobuf/src"].each(|dir| {
+    ["presses/js/src", "presses/protobuf/src", "presses/vite/src"].each(|dir| {
       cidery = others(dir, []).filter(|line| line.contains("import Cidery."))
       assert cidery != []
       assert cidery.filter(|line| !line.contains("import Cidery.Core.")) == []

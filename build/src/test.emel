@@ -17,6 +17,8 @@ fn main() {
         ("presses/js on native", on_native("presses/js")),
         ("presses/protobuf on js", on_js("presses/protobuf")),
         ("presses/protobuf on native", on_native("presses/protobuf")),
+        ("presses/vite on js", on_js("presses/vite")),
+        ("presses/vite on native", on_native("presses/vite")),
         ("cli on native", on_native("cli")),
       ],
     )

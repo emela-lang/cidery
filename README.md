@@ -72,6 +72,7 @@ pipelines next to Cidery:
 | | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
 | | `CideryJs.Modules` | | `js_file`, `with_module` |
 | [`presses/protobuf`](presses/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
+| [`presses/vite`](presses/vite) | `CideryVite` | `Vite` | `vite_project`, `vite_build` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
 Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
