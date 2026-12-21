@@ -341,6 +341,5 @@ Without a `cidery` yet, `emela run build/src/test.emel` does the same.
 - The directory of a step's output is named after the command, not after the contents of its input.
   Building again overwrites it, and two builds of the same thing at the same time write to the same
   files.
-- When a signal ends the build (Ctrl-C), a tool that is running is left running.
 - `show` prints when the program has ended. The program has no standard input, and an HTTP service,
   which does not end, shows nothing.
