@@ -1,0 +1,179 @@
+import Std.FileSystem.{FileSystem}
+import Std.Process.{EXIT_SUCCESS}
+
+import Cidery.Core.Artifacts.{Artifact, JsModule, Site}
+import Cidery.Core.Checks.{check, checks, passed, proof}
+import Cidery.Core.Options.{Contents, Reading}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Testing.{Seen, exited, observe}
+import Cidery.Core.Workspace.{StepFailed, Workspace}
+
+import Lib.{
+  CfCli,
+  Workers,
+  deploy,
+  deploy_preview,
+  site_build,
+  site_preview,
+  worker_build,
+  worker_preview,
+}
+
+const CONFIG: (String, String) = (
+  "./app/cloudflare.config.ts",
+  "entrypoint: process.env.CIDERY_ENTRY",
+)
+
+const TOLD: String = "{\"type\":\"deploy\",\"targets\":[\"https://a.b\"],\"preview_urls\":[\"https://p.b\"]}\n"
+
+fn run(
+  args: List[String],
+  files: List[(String, String)],
+  code: Int,
+  reads: List[Reading],
+  body: fn() -> String fails StepFailed uses { FileSystem, Runner, Workers, Workspace },
+) -> Seen {
+  observe(args, files, [("sh", exited(code, TOLD, "bad config\n"))], || {
+    with CfCli(program: "cf", mode: Some("staging"), deploy_args: ["--no-provision"], reads:) {
+      body() escape { StepFailed(step:, message:) -> "#{step}: #{message}" }
+    }
+  })
+}
+
+fn module() -> JsModule uses { Workspace } {
+  ws <- Workspace
+  JsModule(file: ws.made("o/main.mjs", Some("1")), needs: [])
+}
+
+fn site() -> Site uses { Workspace } {
+  ws <- Workspace
+  Site(file: ws.made("o/dist", Some("1")))
+}
+
+## The arguments of the scripts, without the scripts.
+fn scripts(seen: Seen) -> List[String] {
+  seen.commands.filter(|command| command.starts_with("sh -c")).map(|command| {
+    command.split(" cidery ").last().or("")
+  })
+}
+
+@test
+fn a_program_is_built_and_the_build_is_deployed() {
+  seen = run([], [CONFIG], 0, [], || {
+    ws <- Workspace
+    build = module() |> worker_build("app")
+    out = ws.locate(Artifact.file(build))
+    assert (build |> deploy([])).urls == ["https://a.b", "https://p.b"]
+    out
+  })
+  out = seen.result
+  assert out.starts_with("./out/cf-") && out.ends_with("/production")
+  assert scripts(seen)
+    == ["cf app ./o/main.mjs #{out} false --mode staging", "cf #{out} --no-provision"]
+}
+
+@test
+fn a_preview_is_another_build() {
+  seen = run([], [CONFIG], 0, [], || {
+    _ = module() |> worker_preview("app") |> deploy_preview("pr-1")
+    ""
+  })
+  assert scripts(seen).length() == 2
+  assert scripts(seen).get(0).or("").contains("/preview true --mode staging")
+  assert scripts(seen).get(1).or("").ends_with("/preview --prebuilt --preview-name pr-1")
+}
+
+@test
+fn a_site_is_deployed_too() {
+  seen = run([], [("./app/cloudflare.config.ts", "")], 0, [], || {
+    _ = site() |> site_build("app") |> deploy([])
+    _ = site() |> site_preview("app") |> deploy_preview("pr-1")
+    ""
+  })
+  assert scripts(seen).length() == 3
+  assert scripts(seen).get(0).or("").starts_with("cf app ./o/dist ./out/cf-")
+  assert scripts(seen).get(2) == Some("cf app ./o/dist --preview-name pr-1 --mode staging")
+}
+
+@test
+fn the_cf_of_the_project_comes_first() {
+  local = "./app/node_modules/.bin/cf"
+  seen = run([], [CONFIG, (local, "")], 0, [], || {
+    _ = module() |> worker_build("app") |> deploy([])
+    ""
+  })
+  assert scripts(seen).length() == 2
+  assert scripts(seen).all(|script| script.starts_with("#{local} "))
+}
+
+@test
+fn a_plan_deploys_nothing() {
+  seen = run(["plan"], [CONFIG], 0, [], || {
+    deployment = module() |> worker_build("app") |> deploy([])
+    "#{deployment.urls}"
+  })
+  assert seen.result == "[]"
+  assert scripts(seen) == []
+  assert seen.printed.contains("$ deploy to production")
+}
+
+@test
+fn with_reads_a_build_runs_when_they_have_changed() {
+  builds = |reads: List[Reading], change: Bool| {
+    seen = run([], [CONFIG], 0, reads, || {
+      ws <- Workspace
+      fs <- FileSystem
+      once = || ws.locate(Artifact.file(module() |> worker_build("app")))
+      out = once()
+      # What `cf` would have made.
+      fs.create_directory(out) escape { _ -> panic("cannot make") }
+      if change {
+        fs.write_text("./app/cloudflare.config.ts", "CIDERY_ENTRY 2") escape {
+          _ -> panic("cannot write")
+        }
+      }
+      once()
+    })
+    scripts(seen).length()
+  }
+  reads = [Contents("./app/cloudflare.config.ts")]
+  assert (builds([], False), builds(reads, False), builds(reads, True)) == (2, 1, 2)
+}
+
+@test
+fn a_failure_of_cf_is_the_failure() {
+  assert run([], [CONFIG], 1, [], || {
+    _ = module() |> worker_build("app")
+    ""
+  }).result
+    == "cf: bad config"
+}
+
+@test
+fn a_project_that_is_not_ready_is_refused_before_cf_starts() {
+  body = || {
+    _ = module() |> worker_build("app")
+    ""
+  }
+  none = run([], [], 0, [], body)
+  assert none.result.contains("`./app/cloudflare.config.ts` is not there") && scripts(none) == []
+  other = run(["plan"], [("./app/cloudflare.config.ts", "entrypoint: \"a.mjs\"")], 0, [], body)
+  assert other.result.contains("does not take the program") && scripts(other) == []
+}
+
+@test
+fn production_waits_for_its_checks() {
+  seen = observe([], [CONFIG], [("sh", exited(0, TOLD, ""))], || {
+    with CfCli(program: "cf", mode: None, deploy_args: [], reads: []) {
+      code = checks(|| {
+        tests = check("tests", || fail StepFailed(step: "t", message: "no"))
+        build = check("build", || module() |> worker_build("app"))
+        _ = check("deploy", || passed(build) |> deploy([proof(tests)]))
+      })
+      if code == EXIT_SUCCESS { "success" } else { "failure" }
+    }
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("skipped  deploy  needs tests\n")
+  assert scripts(seen).length() == 1
+}

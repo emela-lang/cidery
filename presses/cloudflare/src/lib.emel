@@ -1,0 +1,346 @@
+# Cloudflare Workers, for Cidery: the steps that bundle a program or a site for Workers, and deploy it.
+#
+# The tool is `cf`. What it deploys is a directory that it built before (Build Output), so what goes out
+# is what the checks have seen. The settings stay in the `cloudflare.config.ts` of the project.
+
+import Std.Bytes
+import Std.Command
+import Std.Command.{Request}
+import Std.Dynamic.{Decode, DecodeError}
+import Std.FileSystem.{FileSystem}
+import Std.Json
+import Std.Json.{SyntaxError}
+import Std.Path
+
+import Cidery.Core.Artifacts.{Artifact, JsModule, Site}
+import Cidery.Core.Checks.{Proof}
+import Cidery.Core.Options.{NO_OPTIONS, Options, Reading}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Tool
+import Cidery.Core.Workspace.{File, StepFailed, Workspace}
+
+## The `cf` in the `node_modules` of the project, or else the one from PATH.
+pub layer Cloudflare { CfCli(program: "cf", mode: None, deploy_args: [], reads: []) }
+
+# ---- What goes from one step to the next ----
+
+## What `cf` made for production in the directory `dir`. Only `worker_build` and `site_build` make one.
+pub opaque type WorkerBuild(dir: File, project: String)
+
+## What to deploy as a Preview. Only `worker_preview` and `site_preview` make one. `built` is False for a
+## site: `cf` has no build of one for a Preview, and takes the files when it deploys.
+pub opaque type PreviewBuild(dir: File, project: String, built: Bool)
+
+impl WorkerBuild: Artifact {
+  fn file(artifact) { artifact.dir }
+}
+
+## `urls` are where it is served, as `cf` tells them. A plan does not deploy, and has none.
+pub type Deployment(urls: List[String]) derive Eq, Show
+
+# ---- Steps ----
+
+## Bundles `module` for production, with the `cloudflare.config.ts` in the directory `project`. Its
+## `entrypoint` has to be `process.env.CIDERY_ENTRY`, which is `module`.
+pub fn worker_build(module: JsModule, project: String) -> WorkerBuild
+  fails StepFailed
+  uses { Workers } {
+  workers <- Workers
+  WorkerBuild(dir: workers.build(Artifact.file(module), project, False), project:)
+}
+
+## `worker_build` for a Preview: `isPreview` is true in the `cloudflare.config.ts`.
+pub fn worker_preview(module: JsModule, project: String) -> PreviewBuild
+  fails StepFailed
+  uses { Workers } {
+  workers <- Workers
+  PreviewBuild(dir: workers.build(Artifact.file(module), project, True), project:, built: True)
+}
+
+## A Worker that only serves the files of `site`, with the `cloudflare.config.ts` in the directory
+## `project`, which has no `entrypoint`.
+pub fn site_build(site: Site, project: String) -> WorkerBuild fails StepFailed uses { Workers } {
+  workers <- Workers
+  WorkerBuild(dir: workers.build_site(site.file, project), project:)
+}
+
+## `site_build` for a Preview. The `cloudflare.config.ts` is read when it is deployed.
+pub fn site_preview(site: Site, project: String) -> PreviewBuild
+  fails StepFailed
+  uses { FileSystem, Workspace } {
+  _ = config(project)
+  PreviewBuild(dir: site.file, project:, built: False)
+}
+
+## Deploys `build` to production. `after` are the checks that have passed, from `proof` of
+## Cidery.Core.Checks: write `[]` to deploy without any.
+pub fn deploy(build: WorkerBuild, after: List[Proof]) -> Deployment
+  fails StepFailed
+  uses { Workers } {
+  _ = after
+  workers <- Workers
+  Deployment(urls: workers.deploy(build.dir, build.project))
+}
+
+## Deploys `build` as the Preview `name`, or puts it in place of the one there.
+pub fn deploy_preview(build: PreviewBuild, name: String) -> Deployment
+  fails StepFailed
+  uses { Workers } {
+  workers <- Workers
+  PreviewBuild(dir:, project:, built:) = build
+  urls = if built {
+    workers.preview(dir, project, name)
+  } else {
+    workers.preview_site(dir, project, name)
+  }
+  Deployment(urls:)
+}
+
+# ---- The effect and its handler ----
+
+pub effect Workers {
+  suspend fn build(entry: File, project: String, preview: Bool) -> File fails StepFailed
+  suspend fn build_site(site: File, project: String) -> File fails StepFailed
+  ## These give the URLs.
+  suspend fn deploy(build: File, project: String) -> List[String] fails StepFailed
+  suspend fn preview(build: File, project: String, name: String) -> List[String] fails StepFailed
+  suspend fn preview_site(site: File, project: String, name: String) -> List[String]
+    fails StepFailed
+}
+
+## The start of each script. A path is relative to the working directory of the pipeline, and `cf` has
+## to run in the directory of the project or of the build.
+const SCRIPT: String = """
+  set -eu
+  root=$PWD
+  absolute() { case $1 in /*) printf %s "$1" ;; *) printf %s "$root/$1" ;; esac; }
+  case $1 in */*) cf=$(absolute "$1") ;; *) cf=$1 ;; esac
+  dir=$(absolute "$2")
+  shift 2
+
+  """
+
+## `cf` writes to one place in the project, whatever it builds. So what is there is looked at before it is
+## taken: `cf` has no option for a build of a Preview, only the variable that it uses itself.
+const TAKE: String = """
+  grep -q "\\"isPreview\\":$preview" .cloudflare/output/v1/config.json || {
+    echo "cf did not make the build that was asked for (isPreview: $preview)" >&2
+    exit 1
+  }
+  rm -rf "$out"
+  mkdir -p "$out/.cloudflare"
+  cp -R .cloudflare/output "$out/.cloudflare/output"
+
+  """
+
+const BUILD: String = """
+  CIDERY_ENTRY=$(absolute "$1") out=$(absolute "$2") preview=$3
+  shift 3
+  export CIDERY_ENTRY
+  unset CLOUDFLARE_PREVIEW_BUILD
+  if [ "$preview" = true ]; then export CLOUDFLARE_PREVIEW_BUILD=true; fi
+  cd "$dir"
+  "$cf" build "$@" >&2
+
+  """
+
+## A dry run is what makes the build of a site.
+const BUILD_SITE: String = """
+  site=$(absolute "$1") out=$(absolute "$2") preview=false
+  shift 2
+  cd "$dir"
+  "$cf" deploy "$site" --dry-run "$@" >&2
+
+  """
+
+## `cf` tells the URLs in a file, a line of JSON for each thing that it did.
+const DEPLOY: String = """
+  cd "$dir"
+  WRANGLER_OUTPUT_FILE_PATH=$dir/deployed.ndjson
+  export WRANGLER_OUTPUT_FILE_PATH
+  rm -f "$WRANGLER_OUTPUT_FILE_PATH"
+  "$cf" deploy --prebuilt "$@" >&2
+  cat "$WRANGLER_OUTPUT_FILE_PATH"
+  """
+
+const PREVIEW: String = """
+  cd "$dir"
+  "$cf" previews deploy "$@"
+  """
+
+const PREVIEW_SITE: String = """
+  site=$(absolute "$1")
+  shift
+  cd "$dir"
+  "$cf" previews deploy "$site" "$@"
+  """
+
+## Runs `cf`. `program` is a name, which is looked up in the `node_modules` of the project before PATH, or
+## a path. `mode` is the one of `cloudflare.config.ts`. `deploy_args` are added when it deploys to
+## production, such as `--no-provision`.
+##
+## Nothing tells what `cloudflare.config.ts` reads, so a build always runs, until `reads` has all of it
+## (Cidery.Core.Options).
+pub handler CfCli(
+  program: String,
+  mode: Option[String],
+  deploy_args: List[String],
+  reads: List[Reading],
+): Workers {
+  init(program: String, mode: Option[String], deploy_args: List[String], reads: List[Reading]) {
+    Self(program:, mode:, deploy_args:, reads:)
+  }
+
+  suspend fn build(entry, project, preview, resume) {
+    ws <- Workspace
+    fs <- FileSystem
+    found = config(project)
+    text = fs.read_text(found) escape { _ -> "" }
+    # Without it `cf` would build what the file names, and not what the pipeline made.
+    if !text.contains("CIDERY_ENTRY") {
+      fail StepFailed(
+        step: "cf",
+        message: "`#{found}` does not take the program of the pipeline: write `entrypoint: process.env.CIDERY_ENTRY`",
+      )
+    }
+    program = program(self.program, project)
+    kind = if preview { "preview" } else { "production" }
+    out = Path.join(
+      ws.output("cf", [program, project, ws.locate(entry), kind, ..mode(self.mode)]),
+      kind,
+    )
+    args = [ws.locate(entry), out, if preview { "true" } else { "false" }, ..mode(self.mode)]
+    request = script("#{SCRIPT}#{BUILD}#{TAKE}", program, project, args)
+    resume(made(request, entry, out, program, found, self.reads))
+  }
+
+  suspend fn build_site(site, project, resume) {
+    ws <- Workspace
+    found = config(project)
+    program = program(self.program, project)
+    out = Path.join(
+      ws.output("cf", [program, project, ws.locate(site), "site", ..mode(self.mode)]),
+      "site",
+    )
+    args = [ws.locate(site), out, ..mode(self.mode)]
+    request = script("#{SCRIPT}#{BUILD_SITE}#{TAKE}", program, project, args)
+    resume(made(request, site, out, program, found, self.reads))
+  }
+
+  suspend fn deploy(build, project, resume) {
+    ws <- Workspace
+    request = script(
+      "#{SCRIPT}#{DEPLOY}",
+      program(self.program, project),
+      ws.locate(build),
+      self.deploy_args,
+    )
+    resume(deployed(request, build, "deploy to production"))
+  }
+
+  suspend fn preview(build, project, name, resume) {
+    ws <- Workspace
+    args = ["--prebuilt", "--preview-name", name]
+    request = script("#{SCRIPT}#{PREVIEW}", program(self.program, project), ws.locate(build), args)
+    resume(deployed(request, build, "deploy preview #{name}"))
+  }
+
+  suspend fn preview_site(site, project, name, resume) {
+    ws <- Workspace
+    args = [ws.locate(site), "--preview-name", name, ..mode(self.mode)]
+    program = program(self.program, project)
+    request = script("#{SCRIPT}#{PREVIEW_SITE}", program, project, args)
+    resume(deployed(request, site, "deploy preview #{name}"))
+  }
+}
+
+## The `cloudflare.config.ts` of `project`. Without one, `cf` would write one and install packages.
+fn config(project: String) -> String fails StepFailed uses { FileSystem, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  path = Path.join(ws.locate(ws.file(project)), "cloudflare.config.ts")
+  if !fs.exists(path) {
+    fail StepFailed(
+      step: "cf",
+      message: "`#{path}` is not there: `cf init` writes one, and `cf migrate` makes it of a wrangler.toml",
+    )
+  }
+  path
+}
+
+fn program(name: String, project: String) -> String uses { FileSystem, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  local = Path.join(ws.locate(ws.file(project)), "node_modules/.bin/#{name}")
+  if !name.contains("/") && fs.exists(local) { local } else { name }
+}
+
+fn mode(mode: Option[String]) -> List[String] {
+  mode match {
+    Some(mode) -> ["--mode", mode]
+    None       -> []
+  }
+}
+
+## Runs `text` with `program` and `dir`, which SCRIPT takes, and `args`.
+fn script(text: String, program: String, dir: String, args: List[String]) -> Request {
+  Command.new("sh", ["-c", text, "cidery", program, dir, ..args])
+}
+
+## `request` makes the build `out`. `config` is a file that every project has, so without files in `reads`
+## the step is not known to be the same.
+fn made(
+  request: Request,
+  input: File,
+  out: String,
+  program: String,
+  config: String,
+  reads: List[Reading],
+) -> File fails StepFailed uses { Runner } {
+  runner <- Runner
+  options = Options(reads:, defaults: [config], starts: [program], ..NO_OPTIONS)
+  runner.make("cf", request, [input], options, out)
+}
+
+## The fields of what `cf` tells about a deployment. `preview_urls` stay
+## the same when a Preview is deployed again.
+type Told(targets: Option[List[String]], preview_urls: Option[List[String]]) derive Decode
+
+fn deployed(request: Request, from: File, what: String) -> List[String]
+  fails StepFailed
+  uses { Runner } {
+  runner <- Runner
+  output = runner.run("cf", request, from, what)
+  Tool.expect("cf", output)
+  output.stdout |> Bytes.decode_utf8 |> Option.or("") |> urls
+}
+
+## `text` is one value of JSON, or a line for each. What is no JSON is left out: it is deployed whatever
+## `cf` says about it.
+fn urls(text: String) -> List[String] {
+  told = |text: String| {
+    told: Option[Told] = (|| Some(Json.decode(text)))() escape {
+      SyntaxError(..) -> None
+      DecodeError(..) -> None
+    }
+    told
+  }
+  all = told(text) match {
+    Some(one) -> [one]
+    None      -> text.split("\n").filter_map(told)
+  }
+  all.flat_map(|one| one.targets.or([]).append(one.preview_urls.or([])))
+}
+
+@test
+fn the_urls_are_read() {
+  assert urls("") == [] && urls("no json") == []
+  assert urls(
+    "{\"type\":\"wrangler-session\"}\n{\"type\":\"deploy\",\"targets\":[\"https://a.b\"]}\n",
+  )
+    == ["https://a.b"]
+  assert urls(
+    "{\n  \"preview_urls\": [\"https://p.b\"],\n  \"deployment_urls\": [\"https://d.b\"]\n}\n",
+  )
+    == ["https://p.b"]
+}

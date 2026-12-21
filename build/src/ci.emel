@@ -26,6 +26,7 @@ const POMES: List[(String, List[Target])] = [
   ("examples/pipelines", []),
   ("examples/protobuf", []),
   ("examples/protobuf/app", []),
+  ("presses/cloudflare", [Js, Native]),
   ("presses/js", [Js, Native]),
   ("presses/protobuf", [Js, Native]),
   ("presses/vite", [Js, Native]),

@@ -73,6 +73,7 @@ pipelines next to Cidery:
 | | `CideryJs.Modules` | | `js_file`, `with_module` |
 | [`presses/protobuf`](presses/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
 | [`presses/vite`](presses/vite) | `CideryVite` | `Vite` | `vite_project`, `vite_build` |
+| [`presses/cloudflare`](presses/cloudflare) | `CideryCloudflare` | `Cloudflare` | `worker_build`, `site_build`, `deploy`, and `worker_preview`, `site_preview`, `deploy_preview` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
 Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
@@ -348,6 +349,8 @@ checks: FAILED. 2 passed; 1 failed; 1 skipped
 - A `check` passes if its work does not fail. A program that exits with another code than 0, and tests
   that did not pass, are values: end with `require_success` of `Cidery.Core.Report`, or with
   `require_passed`. `show` and `show_tests` give an exit code, which a `check` does not look at
+- `proof` gives a `Proof` that a check has passed. A step of your own that takes one cannot be called without
+  a check, as `deploy` of [`presses/cloudflare`](presses/cloudflare)
 - With `Task.both`, checks run at the same time
 - A plan runs only the compilers, so it prints the checks that fail already, and fails with them
 
