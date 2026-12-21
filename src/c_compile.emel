@@ -1,5 +1,4 @@
-# The role of a C compiler, which makes an executable out of C sources that a compiler wrote, and the
-# one that fills it.
+# The step that makes an executable out of C sources that a compiler wrote.
 
 import Std.Bytes
 import Std.Command
@@ -13,12 +12,6 @@ import Core.Runner.{Runner}
 import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
 
-## Compiles and links `unit`.
-pub fn cc(unit: CUnit) -> Executable fails StepFailed uses { CCompile } {
-  compiler <- CCompile
-  compiler.executable(unit)
-}
-
 ## The command line of the C compiler, which runs in `dir`: `flags`, the executable to make, then
 ## `sources` and `libs`. The sources are relative to `dir`, or absolute.
 pub type CUnit(
@@ -28,14 +21,6 @@ pub type CUnit(
   libs: List[String],
   executable: String,
 )
-
-pub effect CCompile {
-  ## Compiles and links `unit`.
-  suspend fn executable(unit: CUnit) -> Executable fails StepFailed
-  ## The files that it reads to compile `unit`, without the headers of the system. `[]` if it cannot
-  ## tell, as for a unit with errors.
-  suspend fn reads(unit: CUnit) -> List[String] fails StepFailed
-}
 
 ## The environment variables that change what a C compiler makes: those of gcc and clang, of the tools
 ## of Apple, and of the wrapper that Nix puts around either.
@@ -58,34 +43,43 @@ pub const VARIABLES: List[Reading] = [
   "NIX_HARDENING_ENABLE",
 ].map(|name| Variable(name:))
 
-## `cc` from PATH.
-pub layer Cc { CcCli(program: "cc", args: [], reads: []) }
+## `program` is a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script): its
+## name on PATH or its path. `args` come after the sources and the libraries, where they take precedence.
+## `reads` is what it reads because of `args` (Cidery.Core.Options), besides VARIABLES.
+pub type CcOptions(program: String, args: List[String], reads: List[Reading])
 
-## Runs a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script).
-## `program` is its name on PATH or its path, and `args` come after the sources and the libraries,
-## where they take precedence. `reads` is what it reads because of `args` (Cidery.Core.Options), besides
-## VARIABLES.
-pub handler CcCli(program: String, args: List[String], reads: List[Reading]): CCompile {
-  init(program: String, args: List[String], reads: List[Reading]) { Self(program:, args:, reads:) }
+pub const CC_OPTIONS: CcOptions = CcOptions(program: "cc", args: [], reads: [])
 
-  suspend fn executable(unit, resume) {
-    ws <- Workspace
-    runner <- Runner
-    dir = ws.locate(unit.dir)
-    args = List.flatten([unit.flags, ["-o", unit.executable], unit.sources, unit.libs, self.args])
-    request = Command.in_dir(Command.new(self.program, args), dir)
-    id = Workspace.own_id(unit.dir) match {
-      Some(id) -> Some(id)
-      None     -> identity(files_of(self.program, self.args, unit))
-    }
-    # The unit under the name of its first source, which is what the compiler of Emela has made.
-    main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
-    options = Options(args: self.args, reads: VARIABLES.append(self.reads), ..NO_OPTIONS)
-    file = runner.make("cc", request, [main], options, Path.join(dir, unit.executable))
-    resume(Executable(file:))
+## Compiles and links `unit` with `cc` from PATH.
+pub fn cc(unit: CUnit) -> Executable
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  cc_with(unit, CC_OPTIONS)
+}
+
+pub fn cc_with(unit: CUnit, options: CcOptions) -> Executable
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  CcOptions(program:, args:, reads:) = options
+  dir = ws.locate(unit.dir)
+  words = List.flatten([unit.flags, ["-o", unit.executable], unit.sources, unit.libs, args])
+  request = Command.in_dir(Command.new(program, words), dir)
+  id = Workspace.own_id(unit.dir) match {
+    Some(id) -> Some(id)
+    None     -> identity(files_of(program, args, unit))
   }
+  # The unit under the name of its first source, which is what the compiler of Emela has made.
+  main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
+  known = Options(args:, reads: VARIABLES.append(reads), ..NO_OPTIONS)
+  Executable(file: runner.make("cc", request, [main], known, Path.join(dir, unit.executable)))
+}
 
-  suspend fn reads(unit, resume) { resume(files_of(self.program, self.args, unit)) }
+## The files that `cc` reads to compile `unit`, without the headers of the system. `[]` if it cannot
+## tell, as for a unit with errors.
+pub fn cc_reads(unit: CUnit) -> List[String] fails StepFailed uses { Runner, Workspace } {
+  files_of(CC_OPTIONS.program, CC_OPTIONS.args, unit)
 }
 
 ## The files that `cc -MM` names: every one that the compiler would read, without the headers of the

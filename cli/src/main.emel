@@ -5,8 +5,7 @@ import Std.Process
 import Std.Process.{Args, EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stderr, Stdout}
 
 import Blush.{Ink, bold, color, dim, pad_end}
-import Cidery.CCompile.{Cc}
-import Cidery.Emela.{CompileFailed, Emela}
+import Cidery.Emela.{CompileFailed}
 import Cidery.Core.Local.{Local}
 import Cidery.Core.Progress.{Silent}
 import Cidery.Core.Workspace.{StepFailed}
@@ -74,7 +73,7 @@ fn main() -> ExitCode {
     args <- Args
     parse(args.list())
   }
-  with Local, NoArguments, Silent, Emela, Cc, Exec {
+  with Local, NoArguments, Silent, Exec {
     out <- Stdout
     err <- Stderr
     env <- Env

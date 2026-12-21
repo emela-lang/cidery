@@ -1,4 +1,4 @@
-# Vite, for Cidery: the step that builds a web site, and the role that it needs.
+# Vite, for Cidery: the step that builds a web site.
 #
 # What the site is written in is known to the plugins in its vite.config, such as the one of Zest, which
 # runs `emela build` by itself.
@@ -12,9 +12,6 @@ import Cidery.Core.Options.{NO_OPTIONS, Options, Reading, Variable}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace
 import Cidery.Core.Workspace.{File, StepFailed, Workspace}
-
-## The `vite` in the `node_modules` of the project, or else the one from PATH.
-pub layer Vite { ViteCli(program: "vite", args: [], reads: []) }
 
 ## A project of Vite: a directory with an index.html. Only `vite_project` makes one.
 pub opaque type ViteProject(file: File)
@@ -49,52 +46,48 @@ pub fn vite_project(path: String) -> ViteProject
   ViteProject(file:)
 }
 
-## Builds the files of the site for production.
-pub fn vite_build(project: ViteProject) -> Site fails StepFailed uses { SiteBuilder } {
-  builder <- SiteBuilder
-  builder.build(project.file)
-}
+## `args` are added at the end of the command line. `reads` are all the files that Vite and its plugins
+## read: nothing tells which, so without them it always runs. `program` is looked up in the
+## `node_modules` of the project before PATH, or is a path.
+pub type ViteOptions(program: String, args: List[String], reads: List[Reading])
 
-pub effect SiteBuilder {
-  suspend fn build(project: File) -> Site fails StepFailed
-}
+pub const VITE_OPTIONS: ViteOptions = ViteOptions(program: "vite", args: [], reads: [])
 
 ## The environment variables that Vite reads, or the Node.js that runs it.
 const VARIABLES: List[Reading] = ["NODE_ENV", "NODE_OPTIONS", "NODE_PATH"].map(
   |name| Variable(name:),
 )
 
-## Runs `vite build`. `program` is a name, which is looked up in the `node_modules` of the project before
-## PATH, or a path. `args` are added at the end of the command line.
-##
-## Nothing tells which files Vite and its plugins read, so it always runs, until `reads` has all of them
-## (Cidery.Core.Options).
-pub handler ViteCli(program: String, args: List[String], reads: List[Reading]): SiteBuilder {
-  init(program: String, args: List[String], reads: List[Reading]) {
-    Self(program:, args:, reads:)
-  }
+## Builds the files of the site for production.
+pub fn vite_build(project: ViteProject) -> Site
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  vite_build_with(project, VITE_OPTIONS)
+}
 
-  suspend fn build(project, resume) {
-    ws <- Workspace
-    fs <- FileSystem
-    runner <- Runner
-    root = ws.locate(project)
-    local = Path.join(root, "node_modules/.bin/#{self.program}")
-    program = if !self.program.contains("/") && fs.exists(local) { local } else { self.program }
-    out = Path.join(ws.output("vite", [program, root, ..self.args]), "dist")
-    # Vite takes the path from the project, and empties a directory outside of it only when it is told to.
-    place = ["--outDir", from(root, out), "--emptyOutDir"]
-    request = Command.new(program, List.flatten([["build", root], place, self.args]))
-    options = Options(
-      args: self.args,
-      reads: VARIABLES.append(self.reads),
-      # Every project has it, so without files in `reads` the step is not known to be the same.
-      defaults: [Path.join(root, "index.html")],
-      ..NO_OPTIONS,
-    )
-    source = ws.made(root, Some("what it reads is in the options"))
-    resume(Site(file: runner.make("vite", request, [source], options, out)))
-  }
+pub fn vite_build_with(project: ViteProject, options: ViteOptions) -> Site
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  runner <- Runner
+  ViteOptions(program:, args:, reads:) = options
+  root = ws.locate(project.file)
+  local = Path.join(root, "node_modules/.bin/#{program}")
+  program = if !program.contains("/") && fs.exists(local) { local } else { program }
+  out = Path.join(ws.output("vite", [program, root, ..args]), "dist")
+  # Vite takes the path from the project, and empties a directory outside of it only when it is told to.
+  place = ["--outDir", from(root, out), "--emptyOutDir"]
+  request = Command.new(program, List.flatten([["build", root], place, args]))
+  known = Options(
+    args:,
+    reads: VARIABLES.append(reads),
+    # Every project has it, so without files in `reads` the step is not known to be the same.
+    defaults: [Path.join(root, "index.html")],
+    ..NO_OPTIONS,
+  )
+  source = ws.made(root, Some("what it reads is in the options"))
+  Site(file: runner.make("vite", request, [source], known, out))
 }
 
 ## `path` as it is written in the directory `dir`, which is below the working directory. `path` is

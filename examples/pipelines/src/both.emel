@@ -2,16 +2,16 @@
 
 import Std.Task
 
-import Cidery.CCompile.{Cc, cc}
-import Cidery.Emela.{Emela, emela_c, emela_js, emela_project}
+import Cidery.CCompile.{cc}
+import Cidery.Emela.{emela_c, emela_js, emela_project}
 import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{show_path}
-import CideryJs.Bundler.{BunBuild, bundle}
+import CideryJs.Bundler.{bun_build}
 
 fn main() {
-  with Local, Emela, Cc, BunBuild {
+  with Local {
     app = emela_project("app")
-    (js, exe) = Task.both(|| app |> emela_js |> bundle, || app |> emela_c |> cc)
+    (js, exe) = Task.both(|| app |> emela_js |> bun_build, || app |> emela_c |> cc)
     show_path(js)
     show_path(exe)
   }

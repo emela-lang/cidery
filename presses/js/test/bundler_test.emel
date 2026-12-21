@@ -1,7 +1,14 @@
 import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 
-import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundle}
+import Bundler.{
+  BUNDLE_OPTIONS,
+  BundleOptions,
+  bun_build_with,
+  esbuild_with,
+  rolldown_with,
+  webpack_with,
+}
 import Cidery.Core.Artifacts.{JsModule}
 import Cidery.Core.Runner.{Runner}
 import Modules.{js_file}
@@ -9,9 +16,10 @@ import Cidery.Core.Options.{Contents, Reading}
 import Cidery.Core.Testing.{Seen, exited, observe}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-fn outcome() -> String uses { Bundler, FileSystem, Runner, Workspace } {
+fn outcome(bundle: fn(JsModule) -> JsModule fails StepFailed uses { Runner, Workspace }) -> String
+  uses { FileSystem, Runner, Workspace } {
   ws <- Workspace
-  (|| ws.locate((js_file("in/main.mjs") |> bundle).file))() escape {
+  (|| ws.locate(bundle(js_file("in/main.mjs")).file))() escape {
     StepFailed(step:, message:) -> "#{step}: #{message}"
   }
 }
@@ -19,9 +27,12 @@ fn outcome() -> String uses { Bundler, FileSystem, Runner, Workspace } {
 @test
 fn rolldown_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with RolldownCli(program: "rolldown", minify: True, args: ["--sourcemap"], reads: []) {
-      outcome()
-    }
+    outcome(
+      |entry| rolldown_with(
+        entry,
+        BundleOptions(minify: True, args: ["--sourcemap"], reads: [], ..BUNDLE_OPTIONS),
+      ),
+    )
   })
   flags = "--platform node --format esm --minify --sourcemap"
   assert seen.commands == ["rolldown ./in/main.mjs --file #{seen.result} #{flags}"]
@@ -30,7 +41,12 @@ fn rolldown_is_started_with_its_arguments() {
 @test
 fn esbuild_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with EsbuildCli(program: "esbuild", minify: False, args: [], reads: []) { outcome() }
+    outcome(
+      |entry| esbuild_with(
+        entry,
+        BundleOptions(minify: False, args: [], reads: [], ..BUNDLE_OPTIONS),
+      ),
+    )
   })
   flags = "--platform=node --format=esm --log-level=warning"
   assert seen.commands == ["esbuild ./in/main.mjs --bundle --outfile=#{seen.result} #{flags}"]
@@ -39,7 +55,12 @@ fn esbuild_is_started_with_its_arguments() {
 @test
 fn bun_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with BunBuildCli(program: "bun", minify: True, args: [], reads: []) { outcome() }
+    outcome(
+      |entry| bun_build_with(
+        entry,
+        BundleOptions(minify: True, args: [], reads: [], ..BUNDLE_OPTIONS),
+      ),
+    )
   })
   flags = "--target=node --format=esm --minify"
   assert seen.commands == ["bun build ./in/main.mjs --outfile=#{seen.result} #{flags}"]
@@ -48,7 +69,12 @@ fn bun_is_started_with_its_arguments() {
 @test
 fn webpack_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with WebpackCli(program: "webpack", minify: False, args: [], reads: []) { outcome() }
+    outcome(
+      |entry| webpack_with(
+        entry,
+        BundleOptions(minify: False, args: [], reads: [], ..BUNDLE_OPTIONS),
+      ),
+    )
   })
   dir = seen.result.split("/bundle.mjs").join("")
   place = "--entry ./in/main.mjs --output-path #{dir} --output-filename bundle.mjs"
@@ -59,7 +85,12 @@ fn webpack_is_started_with_its_arguments() {
 
 fn failed(output: Output) -> Seen {
   observe([], [("./in/main.mjs", "")], [("esbuild", output)], || {
-    with EsbuildCli(program: "esbuild", minify: True, args: [], reads: []) { outcome() }
+    outcome(
+      |entry| esbuild_with(
+        entry,
+        BundleOptions(minify: True, args: [], reads: [], ..BUNDLE_OPTIONS),
+      ),
+    )
   })
 }
 
@@ -73,7 +104,11 @@ fn what_the_bundler_wrote_is_the_failure() {
 fn runs(args: List[String], reads: List[Reading]) -> Int {
   files = [("./in/main.mjs", ""), ("options.json", "1")]
   observe([], files, [], || {
-    with EsbuildCli(program: "esbuild", minify: True, args:, reads:) {
+    {
+      bundle = |entry| esbuild_with(
+        entry,
+        BundleOptions(minify: True, args:, reads:, ..BUNDLE_OPTIONS),
+      )
       (|| {
         ws <- Workspace
         fs <- FileSystem

@@ -19,17 +19,30 @@ import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Tool
 import Cidery.Core.Workspace.{File, StepFailed, Workspace}
 
-## The `cf` in the `node_modules` of the project, or else the one from PATH.
-pub layer Cloudflare { CfCli(program: "cf", mode: None, deploy_args: [], reads: []) }
+## `program` is a name, which is looked up in the `node_modules` of the project before PATH, or a path.
+## `mode` is the one of `cloudflare.config.ts`. `deploy_args` are added when the build is deployed to
+## production, such as `--no-provision`.
+##
+## Nothing tells what `cloudflare.config.ts` reads, so a build always runs, until `reads` has all of it
+## (Cidery.Core.Options).
+pub type CfOptions(
+  program: String,
+  mode: Option[String],
+  deploy_args: List[String],
+  reads: List[Reading],
+)
+
+pub const CF_OPTIONS: CfOptions = CfOptions(program: "cf", mode: None, deploy_args: [], reads: [])
 
 # ---- What goes from one step to the next ----
 
-## What `cf` made for production in the directory `dir`. Only `worker_build` and `site_build` make one.
-pub opaque type WorkerBuild(dir: File, project: String)
+## What `cf` made for production in the directory `dir`. Only `worker_build` and `site_build` make one. It is
+## deployed with the `options` that it was built with.
+pub opaque type WorkerBuild(dir: File, project: String, options: CfOptions)
 
 ## What to deploy as a Preview. Only `worker_preview` and `site_preview` make one. `built` is False for a
 ## site: `cf` has no build of one for a Preview, and takes the files when it deploys.
-pub opaque type PreviewBuild(dir: File, project: String, built: Bool)
+pub opaque type PreviewBuild(dir: File, project: String, built: Bool, options: CfOptions)
 
 impl WorkerBuild: Artifact {
   fn file(artifact) { artifact.dir }
@@ -44,69 +57,98 @@ pub type Deployment(urls: List[String]) derive Eq, Show
 ## `entrypoint` has to be `process.env.CIDERY_ENTRY`, which is `module`.
 pub fn worker_build(module: JsModule, project: String) -> WorkerBuild
   fails StepFailed
-  uses { Workers } {
-  workers <- Workers
-  WorkerBuild(dir: workers.build(Artifact.file(module), project, False), project:)
+  uses { FileSystem, Runner, Workspace } {
+  worker_build_with(module, project, CF_OPTIONS)
+}
+
+pub fn worker_build_with(module: JsModule, project: String, options: CfOptions) -> WorkerBuild
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  WorkerBuild(dir: build(Artifact.file(module), project, False, options), project:, options:)
 }
 
 ## `worker_build` for a Preview: `isPreview` is true in the `cloudflare.config.ts`.
 pub fn worker_preview(module: JsModule, project: String) -> PreviewBuild
   fails StepFailed
-  uses { Workers } {
-  workers <- Workers
-  PreviewBuild(dir: workers.build(Artifact.file(module), project, True), project:, built: True)
+  uses { FileSystem, Runner, Workspace } {
+  worker_preview_with(module, project, CF_OPTIONS)
+}
+
+pub fn worker_preview_with(module: JsModule, project: String, options: CfOptions) -> PreviewBuild
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  dir = build(Artifact.file(module), project, True, options)
+  PreviewBuild(dir:, project:, built: True, options:)
 }
 
 ## A Worker that only serves the files of `site`, with the `cloudflare.config.ts` in the directory
 ## `project`, which has no `entrypoint`.
-pub fn site_build(site: Site, project: String) -> WorkerBuild fails StepFailed uses { Workers } {
-  workers <- Workers
-  WorkerBuild(dir: workers.build_site(site.file, project), project:)
+pub fn site_build(site: Site, project: String) -> WorkerBuild
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  site_build_with(site, project, CF_OPTIONS)
+}
+
+pub fn site_build_with(site: Site, project: String, options: CfOptions) -> WorkerBuild
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  found = config(project)
+  program = program(options.program, project)
+  mode = mode(options.mode)
+  dir = ws.output("cf", [program, project, ws.locate(site.file), "site", ..mode])
+  out = Path.join(dir, "site")
+  args = [ws.locate(site.file), out, ..mode]
+  request = script("#{SCRIPT}#{BUILD_SITE}#{TAKE}", program, project, args)
+  dir = made(request, site.file, out, program, found, options.reads)
+  WorkerBuild(dir:, project:, options:)
 }
 
 ## `site_build` for a Preview. The `cloudflare.config.ts` is read when it is deployed.
 pub fn site_preview(site: Site, project: String) -> PreviewBuild
   fails StepFailed
   uses { FileSystem, Workspace } {
-  _ = config(project)
-  PreviewBuild(dir: site.file, project:, built: False)
+  site_preview_with(site, project, CF_OPTIONS)
+}
+
+pub fn site_preview_with(site: Site, project: String, options: CfOptions) -> PreviewBuild
+  fails StepFailed
+  uses { FileSystem, Workspace } {
+  config(project)
+  PreviewBuild(dir: site.file, project:, built: False, options:)
 }
 
 ## Deploys `build` to production. `after` are the checks that have passed, from `proof` of
 ## Cidery.Core.Checks: write `[]` to deploy without any.
 pub fn deploy(build: WorkerBuild, after: List[Proof]) -> Deployment
   fails StepFailed
-  uses { Workers } {
+  uses { FileSystem, Runner, Workspace } {
   _ = after
-  workers <- Workers
-  Deployment(urls: workers.deploy(build.dir, build.project))
+  ws <- Workspace
+  WorkerBuild(dir:, project:, options:) = build
+  program = program(options.program, project)
+  request = script("#{SCRIPT}#{DEPLOY}", program, ws.locate(dir), options.deploy_args)
+  Deployment(urls: deployed(request, dir, "deploy to production"))
 }
 
 ## Deploys `build` as the Preview `name`, or puts it in place of the one there.
 pub fn deploy_preview(build: PreviewBuild, name: String) -> Deployment
   fails StepFailed
-  uses { Workers } {
-  workers <- Workers
-  PreviewBuild(dir:, project:, built:) = build
-  urls = if built {
-    workers.preview(dir, project, name)
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  PreviewBuild(dir:, project:, built:, options:) = build
+  program = program(options.program, project)
+  request = if built {
+    args = ["--prebuilt", "--preview-name", name]
+    script("#{SCRIPT}#{PREVIEW}", program, ws.locate(dir), args)
   } else {
-    workers.preview_site(dir, project, name)
+    args = [ws.locate(dir), "--preview-name", name, ..mode(options.mode)]
+    script("#{SCRIPT}#{PREVIEW_SITE}", program, project, args)
   }
-  Deployment(urls:)
+  Deployment(urls: deployed(request, dir, "deploy preview #{name}"))
 }
 
-# ---- The effect and its handler ----
-
-pub effect Workers {
-  suspend fn build(entry: File, project: String, preview: Bool) -> File fails StepFailed
-  suspend fn build_site(site: File, project: String) -> File fails StepFailed
-  ## These give the URLs.
-  suspend fn deploy(build: File, project: String) -> List[String] fails StepFailed
-  suspend fn preview(build: File, project: String, name: String) -> List[String] fails StepFailed
-  suspend fn preview_site(site: File, project: String, name: String) -> List[String]
-    fails StepFailed
-}
+# ---- The scripts that run `cf` ----
 
 ## The start of each script. A path is relative to the working directory of the pipeline, and `cf` has
 ## to run in the directory of the project or of the build.
@@ -175,83 +217,28 @@ const PREVIEW_SITE: String = """
   "$cf" previews deploy "$site" "$@"
   """
 
-## Runs `cf`. `program` is a name, which is looked up in the `node_modules` of the project before PATH, or
-## a path. `mode` is the one of `cloudflare.config.ts`. `deploy_args` are added when it deploys to
-## production, such as `--no-provision`.
-##
-## Nothing tells what `cloudflare.config.ts` reads, so a build always runs, until `reads` has all of it
-## (Cidery.Core.Options).
-pub handler CfCli(
-  program: String,
-  mode: Option[String],
-  deploy_args: List[String],
-  reads: List[Reading],
-): Workers {
-  init(program: String, mode: Option[String], deploy_args: List[String], reads: List[Reading]) {
-    Self(program:, mode:, deploy_args:, reads:)
-  }
-
-  suspend fn build(entry, project, preview, resume) {
-    ws <- Workspace
-    fs <- FileSystem
-    found = config(project)
-    text = fs.read_text(found) escape { _ -> "" }
-    # Without it `cf` would build what the file names, and not what the pipeline made.
-    if !text.contains("CIDERY_ENTRY") {
-      fail StepFailed(
-        step: "cf",
-        message: "`#{found}` does not take the program of the pipeline: write `entrypoint: process.env.CIDERY_ENTRY`",
-      )
-    }
-    program = program(self.program, project)
-    kind = if preview { "preview" } else { "production" }
-    out = Path.join(
-      ws.output("cf", [program, project, ws.locate(entry), kind, ..mode(self.mode)]),
-      kind,
+## Builds the program `entry`.
+fn build(entry: File, project: String, preview: Bool, options: CfOptions) -> File
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  found = config(project)
+  text = fs.read_text(found) escape { _ -> "" }
+  # Without it `cf` would build what the file names, and not what the pipeline made.
+  if !text.contains("CIDERY_ENTRY") {
+    fail StepFailed(
+      step: "cf",
+      message: "`#{found}` does not take the program of the pipeline: write `entrypoint: process.env.CIDERY_ENTRY`",
     )
-    args = [ws.locate(entry), out, if preview { "true" } else { "false" }, ..mode(self.mode)]
-    request = script("#{SCRIPT}#{BUILD}#{TAKE}", program, project, args)
-    resume(made(request, entry, out, program, found, self.reads))
   }
-
-  suspend fn build_site(site, project, resume) {
-    ws <- Workspace
-    found = config(project)
-    program = program(self.program, project)
-    out = Path.join(
-      ws.output("cf", [program, project, ws.locate(site), "site", ..mode(self.mode)]),
-      "site",
-    )
-    args = [ws.locate(site), out, ..mode(self.mode)]
-    request = script("#{SCRIPT}#{BUILD_SITE}#{TAKE}", program, project, args)
-    resume(made(request, site, out, program, found, self.reads))
-  }
-
-  suspend fn deploy(build, project, resume) {
-    ws <- Workspace
-    request = script(
-      "#{SCRIPT}#{DEPLOY}",
-      program(self.program, project),
-      ws.locate(build),
-      self.deploy_args,
-    )
-    resume(deployed(request, build, "deploy to production"))
-  }
-
-  suspend fn preview(build, project, name, resume) {
-    ws <- Workspace
-    args = ["--prebuilt", "--preview-name", name]
-    request = script("#{SCRIPT}#{PREVIEW}", program(self.program, project), ws.locate(build), args)
-    resume(deployed(request, build, "deploy preview #{name}"))
-  }
-
-  suspend fn preview_site(site, project, name, resume) {
-    ws <- Workspace
-    args = [ws.locate(site), "--preview-name", name, ..mode(self.mode)]
-    program = program(self.program, project)
-    request = script("#{SCRIPT}#{PREVIEW_SITE}", program, project, args)
-    resume(deployed(request, site, "deploy preview #{name}"))
-  }
+  program = program(options.program, project)
+  mode = mode(options.mode)
+  kind = if preview { "preview" } else { "production" }
+  out = Path.join(ws.output("cf", [program, project, ws.locate(entry), kind, ..mode]), kind)
+  args = [ws.locate(entry), out, if preview { "true" } else { "false" }, ..mode]
+  request = script("#{SCRIPT}#{BUILD}#{TAKE}", program, project, args)
+  made(request, entry, out, program, found, options.reads)
 }
 
 ## The `cloudflare.config.ts` of `project`. Without one, `cf` would write one and install packages.

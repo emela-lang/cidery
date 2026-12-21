@@ -10,7 +10,7 @@ import Std.State.{State}
 
 import Blush.{Plain}
 import Core.Progress.{Silent}
-import Core.Runner.{RunOrPlan, Runner}
+import Core.Runner.{OutputsOnDisk, RunOrPlan, Runner}
 import Core.Options.{NO_OPTIONS, Options, Variable}
 import Core.Testing.{Arguments, Installed, Stopped, Variables}
 import Core.Plan.{Node}
@@ -80,6 +80,7 @@ fn make_on(
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
     RunOrPlan,
+    OutputsOnDisk,
   ) {
     ws <- Workspace
     runner <- Runner
@@ -219,7 +220,7 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
           Variables(list: []),
           LocalWorkspace(root: "o"),
         ) {
-          with Queue[Node](capacity: 10), RunOrPlan {
+          with Queue[Node](capacity: 10), RunOrPlan, OutputsOnDisk {
             runner <- Runner
             code = runner.last(|| EXIT_FAILURE)
             assert code != EXIT_FAILURE
@@ -246,6 +247,7 @@ fn make_directory(args: List[String], name: String, id: String) -> ()
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
     RunOrPlan,
+    OutputsOnDisk,
   ) {
     ws <- Workspace
     runner <- Runner

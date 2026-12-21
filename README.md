@@ -2,30 +2,30 @@
 
 Build pipelines as [Emela](https://github.com/emela-lang/emela) programs.
 
-A pipeline is a file: a program whose `main` is a chain of steps. The steps come from presses, and
-the `with` names the tools to use.
+A pipeline is a file: a program whose `main` is a chain of steps. A step is a function, and the steps
+for a tool come from its press.
 
 ```emela
-import Cidery.Emela.{Emela, emela_js, emela_project}
+import Cidery.Emela.{emela_js, emela_project}
 import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{show_path}
-import CideryJs.Bundler.{Rolldown, bundle}
+import CideryJs.Bundler.{rolldown}
 
 fn main() {
-  with Local, Emela, Rolldown { emela_project("app") |> emela_js |> bundle |> show_path }
+  with Local { emela_project("app") |> emela_js |> rolldown |> show_path }
 }
 ```
 
-`emela run src/bundle.emel` runs it. With `Esbuild` in place of `Rolldown`, the chain stays the same.
+`emela run src/bundle.emel` runs it. `esbuild` in place of `rolldown` takes and gives the same.
 
 Compilers of different languages work together. With
 [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt), this gives a program of Emela a function of
 MoonBit, and makes one file of both:
 
 ```emela
-with Local, Emela, MoonBit, Rolldown, Node {
+with Local, MoonBit {
   greet = moonbit_module("greet") |> moonbit_js
-  emela_project("app") |> emela_js |> with_module("greet", greet) |> bundle |> run_js([]) |> show
+  emela_project("app") |> emela_js |> with_module("greet", greet) |> rolldown |> node([]) |> show
 }
 ```
 
@@ -59,59 +59,62 @@ for Cidery:
 `Cidery.Core` has what every pipeline and every press needs, and knows no tool and no language. The
 tools come from presses. These come with Cidery, as modules:
 
-| Module | `with` | Steps | Needs on PATH |
-|---|---|---|---|
-| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests`, `show_all_tests`, `require_passed` of `Cidery.Emela.TestReport` | `emela` |
-| `Cidery.CCompile` | `Cc` | `cc` | `cc` |
-| `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
+| Module | Steps | Needs on PATH |
+|---|---|---|
+| `Cidery.Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests`, `show_all_tests`, `require_passed` of `Cidery.Emela.TestReport` | `emela` |
+| `Cidery.CCompile` | `cc` | `cc` |
+| `Cidery.Wasmtime` | `wasmtime` | `wasmtime` |
 
 The others are Pomes of their own, in this repository or elsewhere, and go in the `Pome.toml` of your
 pipelines next to Cidery:
 
-| Pome | Module | `with` | Steps |
-|---|---|---|---|
-| [`presses/js`](presses/js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
-| | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
-| | `CideryJs.Modules` | | `js_file`, `with_module` |
-| [`presses/protobuf`](presses/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
-| [`presses/vite`](presses/vite) | `CideryVite` | `Vite` | `vite_project`, `vite_build` |
-| [`presses/cloudflare`](presses/cloudflare) | `CideryCloudflare` | `Cloudflare` | `worker_build`, `site_build`, `deploy`, and `worker_preview`, `site_preview`, `deploy_preview` |
-| [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
+| Pome | Module | Steps |
+|---|---|---|
+| [`presses/js`](presses/js) | `CideryJs.Bundler` | `rolldown`, `esbuild`, `bun_build`, `webpack` |
+| | `CideryJs.Host` | `node`, `bun`, `deno` |
+| | `CideryJs.Modules` | `js_file`, `with_module` |
+| [`presses/protobuf`](presses/protobuf) | `CideryProtobuf` | `proto_module`, `buf_emela`, `buf` |
+| [`presses/vite`](presses/vite) | `CideryVite` | `vite_project`, `vite_build` |
+| [`presses/cloudflare`](presses/cloudflare) | `CideryCloudflare` | `worker_build`, `site_build`, `deploy`, and `worker_preview`, `site_preview`, `deploy_preview` |
+| [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `moonbit_module`, `moonbit_js` |
 
-Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
-`Rolldown`. `Emela` has no privilege: it uses `Cidery.Core` as a press in another Pome does.
+A step runs its tool with the usual options. The one that ends with `_with` takes others, and you write
+only what is not usual:
 
-A press has steps, roles and tools:
+```emela
+app |> rolldown
+app |> rolldown_with(BundleOptions(minify: False, ..BUNDLE_OPTIONS))
+emela_project_with("app", EmelaOptions(args: ["--no-opt"], ..EMELA_OPTIONS)) |> emela_js
+```
 
-- A **step** is a function to call in a pipeline, such as `bundle`
-- A **role** is the effect that a step needs, such as `Bundler` for `bundle` and `JsHost` for `run_js`
-- A **tool** is what the `with` names, such as `Rolldown`. It fills a role. Tools for the same role
-  replace each other, and a pipeline uses one
+Steps that take and give the same types replace each other, as `rolldown` and `esbuild` do, and one
+pipeline can use both. A function that leaves the choice to its caller takes the step as an argument:
 
-A press for a language has a role of its own, such as `EmelaCompile`, which `Emela` fills. So several
-languages work in the same pipeline.
+```emela
+fn release(bundle: fn(JsModule) -> JsModule fails StepFailed uses { Runner, Workspace }) {
+  emela_project("app") |> emela_js |> bundle |> show_path
+}
+```
+
+`Cidery.Emela` has no privilege: it uses `Cidery.Core` as a press in another Pome does.
 
 How they fit together:
 
 ```
 Your pipeline
 ┌──────────────────────────────────────────────────────────────────┐
-│ with Local, Emela, Rolldown {                  names the tools   │
-│   emela_project("app") |> emela_js |> bundle   chains the steps  │
+│ with Local {                                   how to run it     │
+│   emela_project("app") |> emela_js |> rolldown chains the steps  │
 │ }                                                                │
 └────────────────────────────────┬─────────────────────────────────┘
                                  │ calls steps
                                  ▼
-Presses, for each language or tool
+Presses, for each language or tool: functions from an artifact to the next
 ┌──────────────────────────────────────────────────────────────────┐
-│  step                 role                   tool                │
-│                                                                  │
-│  emela_js  ────────▶  EmelaCompile  ◀─────  Emela                │
-│  bundle    ────────▶  Bundler       ◀──┬──  Rolldown             │
-│                                        ├──  Esbuild              │
-│                                        └──  BunBuild, Webpack    │
-│  cc        ────────▶  CCompile      ◀─────  Cc                   │
-│  protoc    ────────▶  Protoc        ◀─────  Buf                  │
+│  emela_js    EmelaProject ──▶ JsModule                           │
+│  rolldown    JsModule     ──▶ JsModule                           │
+│  emela_c     EmelaProject ──▶ CUnit                              │
+│  cc          CUnit        ──▶ Executable                         │
 └────────────────────────────────┬─────────────────────────────────┘
                                  │ asks to run a program
                                  ▼
@@ -162,8 +165,8 @@ fn main() {
   only when one of them has changed. Nothing checks this, so say it only of a tool that you know
 - The result has the type that you give it, so the steps after it are checked as those of a press are
 
-It is for a tool that makes one file. When a pipeline should not change with the tool, or others need
-the step, [write a press](#writing-a-press). See `examples/pipelines/src/archive.emel`.
+It is for a tool that makes one file. `tar` above is a step as any other: in a Pome of its own, it is
+[a press](#writing-a-press). See `examples/pipelines/src/archive.emel`.
 
 ## Start
 
@@ -333,14 +336,14 @@ What a step gives is a value, so a pipeline branches by using one twice:
 
 ```emela
 app = emela_project("app")
-app |> emela_js |> bundle |> show_path
+app |> emela_js |> rolldown |> show_path
 app |> emela_c |> cc |> show_path
 ```
 
 Branches that do not need each other can run at the same time, with `Std.Task`:
 
 ```emela
-(js, exe) = Task.both(|| app |> emela_js |> bundle, || app |> emela_c |> cc)
+(js, exe) = Task.both(|| app |> emela_js |> rolldown, || app |> emela_c |> cc)
 ```
 
 ## Checks in CI
@@ -349,13 +352,13 @@ A pipeline ends at the first step that fails. Inside `checks` of `Cidery.Core.Ch
 `check` does not stop the others, and the exit code tells at the end whether all passed:
 
 ```emela
-with Local, Emela, Cc, Node {
+with Local {
   checks(|| {
     app = emela_project("app")
     format = check("format", || emela_format_check(app))
     tests = check("tests", || {
       tests = emela_js_tests(app)
-      tests.program |> run_js([]) |> read_tests(tests.plan) |> require_passed
+      tests.program |> node([]) |> read_tests(tests.plan) |> require_passed
     })
     program = check("program", || app |> emela_c |> cc)
     check("install", || {
@@ -397,8 +400,8 @@ checks: FAILED. 2 passed; 1 failed; 1 skipped
 Code that a tool writes is a pipeline of its own, which ends with `write_to` of `Cidery.Core.Generated`:
 
 ```emela
-with Local, Emela, Buf {
-  proto_module("proto") |> protoc_emela("Pb") |> emela_format |> write_to("app/src/pb")
+with Local {
+  proto_module("proto") |> buf_emela("Pb") |> emela_format |> write_to("app/src/pb")
 }
 ```
 
@@ -449,18 +452,20 @@ wrote; a change of the source that does not change the output, such as a comment
   variable that such a file reads:
 
   ```emela
-  RolldownCli(
-    program: "rolldown",
-    minify: True,
-    args: ["--config", "rolldown.config.mjs"],
-    reads: [Contents("rolldown.config.mjs"), Variable("MODE")],
+  rolldown_with(
+    entry,
+    BundleOptions(
+      args: ["--config", "rolldown.config.mjs"],
+      reads: [Contents("rolldown.config.mjs"), Variable("MODE")],
+      ..BUNDLE_OPTIONS,
+    ),
   )
   ```
 
   `Contents` and `Variable` are of `Cidery.Core.Options`, and so is `Directory("config")`, for all the
   files in a directory
 - `protoc` looks at all the files in the directory of `proto_module`. With a `buf.yaml` in a directory
-  above, which may name others, it always runs, until `BufCli` has them in `reads`
+  above, which may name others, it always runs, until `BufOptions` has them in `reads`
 - An environment variable that nobody names is not looked at, and neither is what a tool starts in
   turn, such as the `node` that runs a bundler
 - The system headers and the libraries are not looked at, nor are the `tsconfig.json` and the
@@ -491,11 +496,16 @@ executable: nothing checks that its files are what the tools made.
 A press is a Pome, in any repository. It depends on Cidery and imports only `Cidery.Core`, unless it
 is for another press. By convention its name is `cidery-<tool>`, which makes the
 import `Cidery<Tool>`. [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) adds a language in one
-file, and `presses/js/src/host.emel` has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
-handler that runs the tool, and a layer with the usual options.
+file.
 
-The handler does not start the tool itself. It asks `Runner`, which plans, caches, shows the step and
-turns a failure into `StepFailed`:
+A press is functions: a step `<tool>` with the usual options, and `<tool>_with` for a type of options and
+a const with the usual ones. For a tool that makes one file, call `make_file` of
+`Cidery.Core.CommandLine`, with the arguments that [`tool`](#a-tool-without-a-press) takes. See
+`presses/js/src/bundler.emel`. A press needs no effect and no handler of its own: how to run a program
+belongs to `Runner`, and which one to run is the step.
+
+For anything else, a step does not start the tool itself. It asks `Runner`, which plans, caches, shows the
+step and turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
@@ -518,8 +528,7 @@ of `Artifact`, and a step that looks at the path and makes one. Nobody else can.
 `Cidery.Core.Testing` has `observe`, which runs a pipeline without starting a program and gives the command
 lines. See `test/cc_test.emel`.
 
-`File` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses` cannot look at
-what a step made.
+`File` is opaque, and only `Workspace` opens it.
 
 ## Working on Cidery
 

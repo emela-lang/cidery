@@ -10,12 +10,27 @@ import Std.State.{State}
 import Blush.{Plain}
 
 import Core.Artifacts.{Artifact}
-import Core.CommandLine.{Arg, Joined, Only, Out, Reads, Text, Unknown, input, sources, tool}
+import Core.CommandLine.{
+  Arg,
+  Joined,
+  Only,
+  Out,
+  OutDir,
+  OutName,
+  Reads,
+  Text,
+  Unknown,
+  flag,
+  input,
+  sources,
+  texts,
+  tool,
+}
 import Core.Machine.{Machine}
 import Core.Options.{Contents}
 import Core.Plan.{Node}
 import Core.Progress.{Silent}
-import Core.Runner.{RunOrPlan, Runner}
+import Core.Runner.{OutputsOnDisk, RunOrPlan, Runner}
 import Core.Testing.{Arguments, Installed, Seen, Stopped, Variables, exited, observe}
 import Core.Workspace.{File, LocalWorkspace, StepFailed, Workspace}
 
@@ -111,6 +126,7 @@ fn once(
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
     RunOrPlan,
+    OutputsOnDisk,
   ) {
     (|| {
       _ = body()
@@ -179,6 +195,25 @@ fn a_joined_word_is_one_word_and_its_input_counts() {
   line = "./bin/tool --in=./in.txt --out=OUT"
   assert ran == [line, line]
   assert failed == []
+}
+
+@test
+fn the_directory_and_the_name_of_the_file_come_apart() {
+  (ran, _, failed) = twice([], None, || {
+    args = [Text("-o"), Joined([OutDir, Text("/"), OutName])]
+    tool("tool", args, "x", Unknown, |file| Made(file:))
+  })
+  assert ran == ["tool -o OUT", "tool -o OUT"]
+  assert failed == []
+}
+
+@test
+fn words_and_flags_are_arguments() {
+  (ran, _, _) = twice([], None, || {
+    args = List.flatten([texts(["a", "b"]), flag(True, "--on"), flag(False, "--off")])
+    tool("tool", args.append([Text("-o"), Out]), "x", Only(reads: []), |file| Made(file:))
+  })
+  assert ran == ["tool a b --on -o OUT"]
 }
 
 @test

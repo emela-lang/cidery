@@ -18,13 +18,16 @@ import Core.Runner.{Runner}
 import Core.Tool
 import Core.Workspace.{File, StepFailed, Workspace}
 
-## `emela` from PATH.
-pub layer Emela { EmelaCli(program: "emela", args: []) }
-
 # ---- Where a pipeline starts ----
 
-## A project of Emela, or a single module. Only `emela_project` makes one.
-pub opaque type EmelaProject(file: File)
+## `program` is the name of `emela` on PATH or its path. `args` are added when it compiles: `--no-opt`, or
+## `--filter=text` for the tests whose name contains the text.
+pub type EmelaOptions(program: String, args: List[String])
+
+pub const EMELA_OPTIONS: EmelaOptions = EmelaOptions(program: "emela", args: [])
+
+## A project of Emela, or a single module, and how to compile it. Only `emela_project` makes one.
+pub opaque type EmelaProject(file: File, options: EmelaOptions)
 
 impl EmelaProject: Artifact {
   fn file(artifact) { artifact.file }
@@ -33,6 +36,13 @@ impl EmelaProject: Artifact {
 ## Where a pipeline starts: the project in the directory `path`, which has a Pome.toml, or the module
 ## `path`. A directory inside of a project is not one, since it does not show which project is meant.
 pub fn emela_project(path: String) -> EmelaProject
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  emela_project_with(path, EMELA_OPTIONS)
+}
+
+## `emela_project`, for which all the steps use `options`.
+pub fn emela_project_with(path: String, options: EmelaOptions) -> EmelaProject
   fails StepFailed
   uses { FileSystem, Runner, Workspace } {
   fs <- FileSystem
@@ -52,79 +62,110 @@ pub fn emela_project(path: String) -> EmelaProject
     )
   }
 
-  EmelaProject(file:)
+  EmelaProject(file:, options:)
 }
 
 # ---- Steps ----
 
 ## Looks for errors in `project` and in its tests.
-pub fn emela_check(project: EmelaProject) -> ()
+pub fn emela_check(project: EmelaProject) -> Checked
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  _ = emela.check(project.file)
+  uses { Progress, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  answer = ask(project, ["check", ws.locate(project.file)])
+  runner.did("emela", project.file, "no errors", None, files(answer))
+  Checked(sources: answer.sources.map(|path| ws.file(path)), warnings: answer.diagnostics)
 }
 
 ## Compiles `project` to ES modules. The result is the entry module.
 pub fn emela_js(project: EmelaProject) -> JsModule
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.js(project.file)
+  uses { Progress, Runner, Workspace } {
+  js_module(emit(project, "js", "--require-main"))
 }
 
 ## Compiles `project` to C, for the step `cc`.
 pub fn emela_c(project: EmelaProject) -> CUnit
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.c(project.file)
+  uses { Progress, Runner, Workspace } {
+  unit(emit(project, "native", "--require-main"))
 }
 
 ## Compiles `project` to a component of WASI 0.3.
 pub fn emela_wasm(project: EmelaProject) -> WasmComponent
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.wasm(project.file)
+  uses { Progress, Runner, Workspace } {
+  component(emit(project, "wasm", "--require-main"))
 }
 
 ## `emela_js` for the tests of `project`.
 pub fn emela_js_tests(project: EmelaProject) -> Tests[JsModule]
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.js_tests(project.file)
+  uses { Progress, Runner, Workspace } {
+  output = emit(project, "js", "--tests")
+  Tests(program: js_module(output), plan: plan(output))
 }
 
 ## `emela_c` for the tests of `project`.
 pub fn emela_c_tests(project: EmelaProject) -> Tests[CUnit]
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.c_tests(project.file)
+  uses { Progress, Runner, Workspace } {
+  output = emit(project, "native", "--tests")
+  Tests(program: unit(output), plan: plan(output))
 }
 
 ## `emela_wasm` for the tests of `project`.
 pub fn emela_wasm_tests(project: EmelaProject) -> Tests[WasmComponent]
   fails CompileFailed | StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.wasm_tests(project.file)
+  uses { Progress, Runner, Workspace } {
+  output = emit(project, "wasm", "--tests")
+  Tests(program: component(output), plan: plan(output))
 }
 
-## Looks whether `project` is formatted.
-pub fn emela_format_check(project: EmelaProject) -> () fails StepFailed uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.check_format(project.file)
+## Looks whether `project` is formatted. Fails with the names of the files that are not.
+pub fn emela_format_check(project: EmelaProject) -> ()
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  request = Command.new(project.options.program, ["fmt", "--check", ws.locate(project.file)])
+  output = runner.ask("emela", request, Some(project.file))
+  if !Command.success(output) {
+    names = output.stdout |> Bytes.decode_utf8 |> Option.or("") |> String.trim
+    if names == "" { Tool.expect("emela", output) }
+    fail StepFailed(step: "emela", message: "not formatted:\n#{names}")
+  }
+  runner.did("emela", project.file, "formatted", None, "")
 }
 
-## Formats the Emela in `generated`, so that formatting the project later changes nothing.
+## Formats the Emela in `generated`, so that formatting the project later changes nothing. The result is
+## another directory, with all the files.
 pub fn emela_format(generated: Generated) -> Generated
   fails StepFailed
-  uses { EmelaCompile } {
-  emela <- EmelaCompile
-  emela.format(generated)
+  uses { FileSystem, Runner, Workspace } {
+  emela_format_with(generated, EMELA_OPTIONS)
+}
+
+pub fn emela_format_with(generated: Generated, options: EmelaOptions) -> Generated
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  dir = ws.locate(generated.dir)
+  # Not in place: the step that made the files does not make them again when nothing has changed, and
+  # another pipeline may take them as they are.
+  out = ws.output("emela", [options.program, "fmt", dir])
+  generated.names.each(|name| {
+    text = read_text(Path.join(dir, name))
+    write_text(
+      Path.join(out, name),
+      if name.ends_with(".emel") { formatted(options.program, text) } else { text },
+    )
+  })
+  made = ws.made(out, None)
+  runner.did("emela", generated.dir, "formatted", Some(made), "")
+  Generated(dir: made, names: generated.names)
 }
 
 # ---- What goes in and out ----
@@ -168,99 +209,6 @@ impl CompileFailed: Show {
   fn show(failure) {
     CompileFailed(rendered:, ..) = failure
     "the program does not compile\n\n#{rendered}"
-  }
-}
-
-# ---- The effect and its handler ----
-
-pub effect EmelaCompile {
-  suspend fn check(source: File) -> Checked fails CompileFailed | StepFailed
-  suspend fn js(source: File) -> JsModule fails CompileFailed | StepFailed
-  suspend fn c(source: File) -> CUnit fails CompileFailed | StepFailed
-  suspend fn wasm(source: File) -> WasmComponent fails CompileFailed | StepFailed
-  suspend fn js_tests(source: File) -> Tests[JsModule] fails CompileFailed | StepFailed
-  suspend fn c_tests(source: File) -> Tests[CUnit] fails CompileFailed | StepFailed
-  suspend fn wasm_tests(source: File) -> Tests[WasmComponent] fails CompileFailed | StepFailed
-  ## Fails with the names of the files that are not formatted.
-  suspend fn check_format(source: File) -> () fails StepFailed
-  ## Formats the `.emel` files, into another directory with all the files.
-  suspend fn format(files: Generated) -> Generated fails StepFailed
-}
-
-## Runs `emela compiler`. `program` is the name of `emela` on PATH or its path. `args` are added
-## when it compiles: `--no-opt`, or `--filter=text` for the tests whose name contains the text.
-pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
-  init(program: String, args: List[String]) { Self(program:, args:) }
-
-  suspend fn check(source, resume) {
-    ws <- Workspace
-    runner <- Runner
-    answer = ask(self.program, source, ["check", ws.locate(source)])
-    runner.did("emela", source, "no errors", None, files(answer))
-    resume(Checked(sources: answer.sources.map(|path| ws.file(path)), warnings: answer.diagnostics))
-  }
-
-  suspend fn js(source, resume) {
-    resume(js_module(emit(self.program, source, "js", ["--require-main", ..self.args])))
-  }
-
-  suspend fn c(source, resume) {
-    resume(unit(emit(self.program, source, "native", ["--require-main", ..self.args])))
-  }
-
-  suspend fn wasm(source, resume) {
-    resume(component(emit(self.program, source, "wasm", ["--require-main", ..self.args])))
-  }
-
-  suspend fn js_tests(source, resume) {
-    output = emit(self.program, source, "js", ["--tests", ..self.args])
-    resume(Tests(program: js_module(output), plan: plan(output)))
-  }
-
-  suspend fn c_tests(source, resume) {
-    output = emit(self.program, source, "native", ["--tests", ..self.args])
-    resume(Tests(program: unit(output), plan: plan(output)))
-  }
-
-  suspend fn wasm_tests(source, resume) {
-    output = emit(self.program, source, "wasm", ["--tests", ..self.args])
-    resume(Tests(program: component(output), plan: plan(output)))
-  }
-
-  suspend fn check_format(source, resume) {
-    ws <- Workspace
-    runner <- Runner
-    output = runner.ask(
-      "emela",
-      Command.new(self.program, ["fmt", "--check", ws.locate(source)]),
-      Some(source),
-    )
-    if !Command.success(output) {
-      names = output.stdout |> Bytes.decode_utf8 |> Option.or("") |> String.trim
-      if names == "" { Tool.expect("emela", output) }
-      fail StepFailed(step: "emela", message: "not formatted:\n#{names}")
-    }
-    runner.did("emela", source, "formatted", None, "")
-    resume(())
-  }
-
-  suspend fn format(files, resume) {
-    ws <- Workspace
-    runner <- Runner
-    dir = ws.locate(files.dir)
-    # Not in place: the step that made the files does not make them again when nothing has changed, and
-    # another pipeline may take them as they are.
-    out = ws.output("emela", [self.program, "fmt", dir])
-    files.names.each(|name| {
-      text = read_text(Path.join(dir, name))
-      write_text(
-        Path.join(out, name),
-        if name.ends_with(".emel") { formatted(self.program, text) } else { text },
-      )
-    })
-    made = ws.made(out, None)
-    runner.did("emela", files.dir, "formatted", Some(made), "")
-    resume(Generated(dir: made, names: files.names))
   }
 }
 
@@ -332,13 +280,14 @@ impl Severity: Decode {
 }
 
 ## Compiles into a directory of the workspace.
-fn emit(program: String, source: File, target: String, flags: List[String]) -> Output
+fn emit(project: EmelaProject, target: String, flag: String) -> Output
   fails CompileFailed | StepFailed
   uses { Progress, Runner, Workspace } {
   ws <- Workspace
-  args = [ws.locate(source), "--target", target, ..flags]
-  dir = ws.output("emela", [program, ..args])
-  answer = ask(program, source, ["emit", ..args.append(["--out-dir", dir])])
+  EmelaProject(file: source, options:) = project
+  args = [ws.locate(source), "--target", target, flag, ..options.args]
+  dir = ws.output("emela", [options.program, ..args])
+  answer = ask(project, ["emit", ..args.append(["--out-dir", dir])])
   answer.output match {
     Some(output) -> {
       runner <- Runner
@@ -386,12 +335,14 @@ fn plan(output: Output) -> TestPlan fails StepFailed {
 }
 
 ## The answer to a request, when the program has no errors. Reports the warnings.
-fn ask(program: String, source: File, args: List[String]) -> Answer
+fn ask(project: EmelaProject, args: List[String]) -> Answer
   fails CompileFailed | StepFailed
   uses { Progress, Runner, Workspace } {
   runner <- Runner
   progress <- Progress
-  output = runner.ask("emela", Command.new(program, ["compiler", ..args]), Some(source))
+  EmelaProject(file: source, options:) = project
+  request = Command.new(options.program, ["compiler", ..args])
+  output = runner.ask("emela", request, Some(source))
   text = output.stdout |> Bytes.decode_utf8 |> Option.or("")
   if String.trim(text) == "" {
     # A compiler without `emela compiler`, or one that crashed.

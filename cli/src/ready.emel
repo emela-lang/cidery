@@ -7,11 +7,12 @@ import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
-import Cidery.CCompile.{CCompile, VARIABLES, cc}
-import Cidery.Emela.{CompileFailed, EmelaCompile}
+import Cidery.CCompile.{VARIABLES, cc, cc_reads}
+import Cidery.Emela.{CompileFailed, emela_c, emela_check, emela_project}
 import Cidery.Core.Machine.{Machine}
 import Cidery.Core.Options
 import Cidery.Core.Options.{NO_OPTIONS, Options}
+import Cidery.Core.Progress.{Progress}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Tool
 import Cidery.Core.Workspace
@@ -48,7 +49,7 @@ pub fn executable(
   building: fn() -> () uses { Stderr },
 ) -> String
   fails CompileFailed | StepFailed
-  uses { CCompile, EmelaCompile, FileSystem, Runner, Stderr, Workspace } {
+  uses { FileSystem, Progress, Runner, Stderr, Workspace } {
   known(pipeline.name, compilers) match {
     Some(path) -> path
     None -> {
@@ -71,24 +72,22 @@ fn known(name: String, compilers: Option[String]) -> Option[String] uses { FileS
 
 fn build(pipeline: Pipeline, directory: String, compilers: Option[String]) -> String
   fails CompileFailed | StepFailed
-  uses { CCompile, EmelaCompile, FileSystem, Runner, Workspace } {
+  uses { FileSystem, Progress, Runner, Workspace } {
   fs <- FileSystem
   ws <- Workspace
-  emela <- EmelaCompile
-  c <- CCompile
-  source = ws.file(pipeline.path)
-  sources = emela.check(source).sources.map(|file| ws.locate(file))
+  project = emela_project(pipeline.path)
+  sources = emela_check(project).sources.map(|file| ws.locate(file))
   manifest = [inside(directory, "Pome.toml"), inside(directory, "Pome.lock")]
   # Read before the build: a file that changes meanwhile is then seen the next time.
   first = digest(sources, compilers)
-  unit = emela.c(source)
+  unit = emela_c(project)
   # The C files of `@external` are compiled where they are, and include headers from there. The other
   # sources are in the output.
   hosts = unit.sources.filter(is_absolute)
   headers = if hosts == [] {
     []
   } else {
-    c.reads(unit).filter(|file| is_absolute(file) && !hosts.any(|host| host == file))
+    cc_reads(unit).filter(|file| is_absolute(file) && !hosts.any(|host| host == file))
   }
   files = List.flatten([sources, manifest, hosts, headers])
   path = ws.locate(cc(unit).file)
