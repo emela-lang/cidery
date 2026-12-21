@@ -28,7 +28,7 @@ pub fn observe(
   args: List[String],
   files: List[(String, String)],
   answers: List[(String, Output)],
-  body: fn() -> String uses { FileSystem, Progress, Runner, Workspace },
+  body: fn() -> String uses { FileSystem, Machine, Progress, Runner, Workspace },
 ) -> Seen {
   (((result, commands), printed), _) = State.run(TestFiles(files:, directories: ["."]), || {
     State.run(StdoutText(text: ""), || {

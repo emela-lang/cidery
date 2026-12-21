@@ -3,14 +3,14 @@ import Std.FileSystem.{FileSystem}
 
 import Core.Key
 import Core.Options
-import Core.Options.{Contents, Options, Reading, Variable}
+import Core.Options.{Contents, Directory, NO_OPTIONS, Options, Reading, Variable}
 import Core.Testing.{Variables, observe}
 import Core.Workspace.{StepFailed}
 
 const FILES: List[(String, String)] = [("a.config", "1"), ("b.mjs", "1"), ("/abs.config", "1")]
 
 fn options(args: List[String], reads: List[Reading]) -> Options {
-  Options(args:, reads:, defaults: ["default.config"])
+  Options(args:, reads:, defaults: ["default.config"], ..NO_OPTIONS)
 }
 
 ## The key of `options`, before and after `b.mjs` has changed.
@@ -68,6 +68,14 @@ fn files_in_reads_tell_by_their_contents() {
   assert before != after
   assert before != "unknown" && after != "unknown"
   (before, after) = ids(options(args, [Contents("a.config")]), FILES)
+  assert before == after && before != "unknown"
+}
+
+@test
+fn a_directory_in_reads_tells_by_its_files() {
+  args = ["--config", "a.config"]
+  files = [("./a.config", "1"), ("./d/x/y", "1"), ("b.mjs", "1")]
+  (before, after) = ids(options(args, [Directory("./d")]), files)
   assert before == after && before != "unknown"
 }
 

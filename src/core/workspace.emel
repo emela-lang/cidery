@@ -9,6 +9,8 @@ import Std.FileSystem.{FileSystem, FileAccessDenied, NotADirectory, FileSystemFa
 import Std.Bytes
 import Std.Path
 
+import Core.Machine.{Machine}
+
 ## A file or a directory that a step reads or has made. What is in it is told by a type of
 ## Core.Artifacts. It has neither Eq nor Show, so a pipeline cannot tell two files apart.
 ##
@@ -55,16 +57,16 @@ pub handler LocalWorkspace(root: String): Workspace {
   fn locate(file) { file.path }
 
   suspend fn output(step, key, resume) {
-    resume(directory(step, Path.join(self.root, "#{step}-#{digest(key)}")))
+    resume(create(step, Path.join(self.root, "#{step}-#{digest(key)}")))
   }
 
   suspend fn machine_file(step, name, resume) {
-    resume(Path.join(directory(step, Path.join(self.root, "local")), digest([name])))
+    resume(Path.join(create(step, Path.join(self.root, "local")), digest([name])))
   }
 }
 
 ## Makes the directory `path`.
-fn directory(step: String, path: String) -> String fails StepFailed uses { FileSystem } {
+fn create(step: String, path: String) -> String fails StepFailed uses { FileSystem } {
   fs <- FileSystem
   dir = explicit(path)
   fs.create_directory(dir) escape {
@@ -86,6 +88,36 @@ pub fn text_file(step: String, path: String) -> File
   ws.made(path, Some(digest([text])))
 }
 
+## The directory at `path`, which tells by the names and the contents of all the files below it whether
+## it has changed. For a tool that reads no other file. Hidden files count as well, besides IGNORED.
+pub fn directory(step: String, path: String) -> File
+  fails StepFailed
+  uses { FileSystem, Machine, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  if !fs.is_directory(path) { fail StepFailed(step:, message: "`#{path}` is not a directory") }
+  names = names_under(path, |name| !IGNORED.any(|ignored| ignored == name))
+  known = names.filter_map(|name| contents(Path.join(path, name)).map(|text| [name, text]))
+  # A file that cannot be read may be read by the tool.
+  id = if known.length() == names.length() { Some(digest(List.flatten(known))) } else { None }
+  ws.made(path, id)
+}
+
+## What no tool makes its output of, and what changes by itself.
+const IGNORED: List[String] = [".git", ".cidery", ".DS_Store"]
+
+## Another text for other contents of the file at `path`. None if it cannot be read.
+fn contents(path: String) -> Option[String] uses { FileSystem, Machine } {
+  fs <- FileSystem
+  machine <- Machine
+  text = (|| Some(fs.read_text(path)))() escape { _ -> None }
+  text match {
+    Some(text) -> Some(digest(["text", text]))
+    # Not UTF-8, such as an image.
+    None       -> machine.sha256(path).map(|sha256| digest(["bytes", sha256]))
+  }
+}
+
 ## The `id` of `file`.
 pub fn own_id(file: File) -> Option[String] {
   file.id
@@ -94,12 +126,17 @@ pub fn own_id(file: File) -> Option[String] {
 ## The names of the files in the directory `dir` and below it, relative to it, in order. Without hidden
 ## ones.
 pub fn files_under(dir: String) -> List[String] uses { FileSystem } {
+  names_under(dir, |name| !name.starts_with("."))
+}
+
+## `files_under` with the files and the directories whose name is `wanted`.
+fn names_under(dir: String, wanted: fn(String) -> Bool) -> List[String] uses { FileSystem } {
   fs <- FileSystem
   names = fs.list_directory(dir) escape { _ -> [] }
-  names.filter(|name| !name.starts_with(".")).flat_map(|name| {
+  names.filter(wanted).flat_map(|name| {
     path = Path.join(dir, name)
     if fs.is_directory(path) {
-      files_under(path).map(|below| "#{name}/#{below}")
+      names_under(path, wanted).map(|below| "#{name}/#{below}")
     } else {
       [name]
     }

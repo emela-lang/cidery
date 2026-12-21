@@ -9,7 +9,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Cidery.Core.Artifacts.{Artifact, JsModule}
-import Cidery.Core.Options.{Options, Reading, Variable}
+import Cidery.Core.Options.{NO_OPTIONS, Options, Reading, Variable}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
@@ -58,7 +58,7 @@ pub handler RolldownCli(
 
   suspend fn bundle(entry, resume) {
     flags = ["--platform", "node", "--format", "esm", ..flag(self.minify, "--minify")]
-    options = Options(args: self.args, reads: self.reads, defaults: [])
+    options = Options(args: self.args, reads: self.reads, ..NO_OPTIONS)
     resume(
       bundle_with("rolldown", self.program, entry, options, |path, out| {
         List.flatten([[path, "--file", out], flags, self.args])
@@ -84,7 +84,7 @@ pub handler EsbuildCli(
       "--log-level=warning",
       ..flag(self.minify, "--minify"),
     ]
-    options = Options(args: self.args, reads: self.reads, defaults: [])
+    options = Options(args: self.args, reads: self.reads, ..NO_OPTIONS)
     resume(
       bundle_with("esbuild", self.program, entry, options, |path, out| {
         List.flatten([[path, "--bundle", "--outfile=#{out}"], flags, self.args])
@@ -105,7 +105,7 @@ pub handler BunBuildCli(
 
   suspend fn bundle(entry, resume) {
     flags = ["--target=node", "--format=esm", ..flag(self.minify, "--minify")]
-    options = Options(args: self.args, reads: self.reads, defaults: ["bunfig.toml"])
+    options = Options(args: self.args, reads: self.reads, defaults: ["bunfig.toml"], ..NO_OPTIONS)
     resume(
       bundle_with("bun", self.program, entry, options, |path, out| {
         List.flatten([["build", path, "--outfile=#{out}"], flags, self.args])
@@ -138,7 +138,7 @@ pub handler WebpackCli(
   suspend fn bundle(entry, resume) {
     format = ["--target", "node22", "--output-module", "--output-library-type", "module"]
     mode = ["--mode", "production", ..flag(!self.minify, "--no-optimization-minimize")]
-    options = Options(args: self.args, reads: self.reads, defaults: WEBPACK_CONFIGS)
+    options = Options(args: self.args, reads: self.reads, defaults: WEBPACK_CONFIGS, ..NO_OPTIONS)
     resume(
       bundle_with("webpack", self.program, entry, options, |path, out| {
         (dir, file) = split_path(out)

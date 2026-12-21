@@ -8,6 +8,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Core.Key.{Part}
+import Core.Machine.{Machine}
 import Core.Workspace
 import Core.Workspace.{StepFailed, Workspace, text_file}
 
@@ -15,6 +16,8 @@ import Core.Workspace.{StepFailed, Workspace, text_file}
 pub enum Reading {
   ## The text file at `path`, relative to the working directory of the pipeline.
   Contents(path: String)
+  ## All the files in the directory `path`.
+  Directory(path: String)
   ## The environment variable `name`.
   Variable(name: String)
 }
@@ -23,24 +26,35 @@ pub enum Reading {
 ## `args` are what the pipeline added to the command line of the tool.
 ##
 ## `reads` are the environment variables that change what the tool makes, and all the files that it
-## reads because of its options: the one of `--config`, and those that it imports. Without `Contents`,
-## it says nothing about files.
+## reads because of its options: the one of `--config`, and those that it imports. Without `Contents`
+## or `Directory`, it says nothing about files.
 ##
 ## `defaults` are the files that the tool reads without an option, if they are there.
-pub type Options(args: List[String], reads: List[Reading], defaults: List[String])
+##
+## `starts` are the programs that the tool starts in turn, such as the plugin of a compiler, as names on
+## PATH or paths. Another version of one makes the file again.
+##
+## Write one as `Options(args: ..., ..NO_OPTIONS)`: there may be more fields later.
+pub type Options(
+  args: List[String],
+  reads: List[Reading],
+  defaults: List[String],
+  starts: List[String],
+)
 
 ## For a tool that reads only its input.
-pub const NO_OPTIONS: Options = Options(args: [], reads: [], defaults: [])
+pub const NO_OPTIONS: Options = Options(args: [], reads: [], defaults: [], starts: [])
 
 ## What the tool of `request` reads because of `options`. None if it reads a file because of them, and
 ## `options.reads` has none.
 pub fn parts(step: String, request: Request, options: Options) -> Option[List[Part]]
   fails StepFailed
-  uses { Env, FileSystem, Workspace } {
+  uses { Env, FileSystem, Machine, Workspace } {
   files = options.reads.filter_map(|reading| {
     reading match {
-      Contents(path:) -> Some(path)
-      Variable(..)    -> None
+      Contents(path:)  -> Some(path)
+      Directory(path:) -> Some(path)
+      Variable(..)     -> None
     }
   })
   if files == [] && names_a_file(options, request.dir.or(".")) {
@@ -53,6 +67,10 @@ pub fn parts(step: String, request: Request, options: Options) -> Option[List[Pa
           Contents(path:) -> {
             id = Workspace.own_id(text_file(step, path)).or("")
             Some(Part(label: "file #{path}", value: id))
+          }
+          Directory(path:) -> {
+            id = Workspace.own_id(Workspace.directory(step, path)).or("")
+            Some(Part(label: "directory #{path}", value: id))
           }
           Variable(name:) -> env.get(name).map(|value| Part(label: "env #{name}", value:))
         }

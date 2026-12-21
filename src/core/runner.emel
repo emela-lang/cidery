@@ -8,7 +8,15 @@ import Std.Duration.{Duration}
 import Std.Env.{Env}
 import Std.Instant
 import Std.Command.{Command, Exited, Output, Request}
-import Std.FileSystem.{FileSystem}
+import Std.FileSystem.{
+  DirectoryNotEmpty,
+  FileAccessDenied,
+  FileNotFound,
+  FileSystem,
+  FileSystemFailure,
+  NotADirectory,
+}
+import Std.Path
 import Std.Queue.{Queue}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
@@ -30,6 +38,19 @@ pub effect Runner {
   ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
   ## `inputs`, in `request` or in `options`.
   suspend fn make(
+    step: String,
+    request: Request,
+    inputs: List[File],
+    options: Options,
+    out: String,
+  ) -> File fails StepFailed
+  ## Runs `request`, which makes the files in the directory `out` out of `inputs`, in a plan as well,
+  ## since the next steps need the files. It does not run when nothing has changed. Everything the
+  ## program reads is as in `make`.
+  ##
+  ## `out` is empty when the program starts, so nothing of an earlier run stays. It fails if `out` has
+  ## files that no step made.
+  suspend fn make_directory(
     step: String,
     request: Request,
     inputs: List[File],
@@ -116,20 +137,36 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       progress.step(Kept, file_name(out), names(from), step, "unchanged")
     } else {
       progress <- Progress
-      clock <- Clock
-      start = clock.now()
       # A tool that fails may leave half a file, which must not look finished.
       forget(step, out)
       make_parent(step, out)
-      Tool.run(step, request) escape {
-        StepFailed(step:, message:) -> {
-          progress.step(Broken, file_name(out), names(from), step, "")
-          fail StepFailed(step:, message:)
-        }
-      }
+      spent = work(step, request, from, out)
       remember(step, out, key)
-      spent = time(Instant.since(clock.now(), start))
       progress.step(Done, file_name(out), names(from), step, spent)
+    }
+    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
+  }
+
+  suspend fn make_directory(step, request, inputs, options, out, resume) {
+    ws <- Workspace
+    progress <- Progress
+    key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
+    change = change(out, key)
+    from = inputs.map(|input| ws.locate(input))
+    if change == Unchanged {
+      if !self.planning {
+        progress.step(Kept, file_name(out), names(from), step, "unchanged")
+      }
+    } else {
+      make_parent(step, out)
+      make_empty(step, out)
+      spent = work(step, request, from, out)
+      remember(step, out, key)
+      if !self.planning { progress.step(Done, file_name(out), names(from), step, spent) }
+    }
+    if self.planning {
+      details = if self.commands && change != Unchanged { [words(request)] } else { [] }
+      plan(file_node(step, change, from, out, "", details))
     }
     resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
   }
@@ -220,6 +257,22 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   fn last(show) { if self.planning { EXIT_SUCCESS } else { show() } }
 }
 
+## Runs `request`, which makes `out` out of `from`, and gives the time that it took.
+fn work(step: String, request: Request, from: List[String], out: String) -> String
+  fails StepFailed
+  uses { Clock, Command, Progress } {
+  progress <- Progress
+  clock <- Clock
+  start = clock.now()
+  Tool.run(step, request) escape {
+    StepFailed(step:, message:) -> {
+      progress.step(Broken, file_name(out), names(from), step, "")
+      fail StepFailed(step:, message:)
+    }
+  }
+  time(Instant.since(clock.now(), start))
+}
+
 # ---- What a file was made of ----
 
 ## Everything that `request` makes its file of. None if it is not all known.
@@ -235,12 +288,12 @@ fn parts(step: String, request: Request, inputs: List[File], options: Options) -
     None
   } else {
     Options.parts(step, request, options).and_then(|read| {
-      Tool.identity(step, request).map(|tool| {
+      identities(step, request, options.starts).map(|tools| {
         List.flatten(
           [
             known,
             [Part(label: "command", value: "#{request}")],
-            [Part(label: "tool #{file_name(request.program)}", value: tool)],
+            tools,
             [Part(label: "platform", value: machine.platform())],
             read,
           ],
@@ -248,6 +301,19 @@ fn parts(step: String, request: Request, inputs: List[File], options: Options) -
       })
     })
   }
+}
+
+## The program of `request` and the ones that it `starts`. None if one of them is not known.
+fn identities(step: String, request: Request, starts: List[String]) -> Option[List[Part]]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  programs = [request.program, ..starts]
+  known = programs.filter_map(|program| {
+    Tool.identity(step, Request(program:, ..request)).map(|tool| {
+      Part(label: "tool #{file_name(program)}", value: tool)
+    })
+  })
+  if known.length() < programs.length() { None } else { Some(known) }
 }
 
 ## Whether `out` has to be made.
@@ -279,6 +345,38 @@ fn make_parent(step: String, out: String) -> () fails StepFailed uses { FileSyst
   if dir != "" {
     fs.create_directory(dir) escape {
       _ -> fail StepFailed(step:, message: "cannot make `#{dir}`")
+    }
+  }
+}
+
+## Makes the directory `out` without anything in it. Its key goes to `""` before that, so what is in it
+## does not look finished, and is known to be of a step if the program then fails.
+fn make_empty(step: String, out: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  cannot = || StepFailed(step:, message: "cannot make `#{out}` empty")
+  if fs.exists(out) {
+    there = fs.list_directory(out) escape { _ -> fail cannot() }
+    if there != [] && !fs.exists(key_file(out)) {
+      fail StepFailed(step:, message: "`#{out}` has files that no step made: move them away")
+    }
+    remember(step, out, None)
+    there.each(|name| remove_all(Path.join(out, name)) escape { _ -> fail cannot() })
+  } else {
+    remember(step, out, None)
+  }
+  fs.create_directory(out) escape { _ -> fail cannot() }
+}
+
+## Removes what is at `path`, and of a link only the link: what it leads to may be of someone else.
+fn remove_all(path: String) -> ()
+  fails FileNotFound | FileAccessDenied | NotADirectory | DirectoryNotEmpty | FileSystemFailure
+  uses { FileSystem } {
+  fs <- FileSystem
+  # A link is removed by the first try, so only a real directory is looked into.
+  fs.remove(path) escape {
+    DirectoryNotEmpty(..) -> {
+      fs.list_directory(path).each(|name| remove_all(Path.join(path, name)))
+      fs.remove(path)
     }
   }
 }

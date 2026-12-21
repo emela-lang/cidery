@@ -1,0 +1,42 @@
+# What a directory tells about its files.
+
+import Std.FileSystem.{FileSystem}
+
+import Core.Testing.{observe}
+import Core.Workspace
+import Core.Workspace.{StepFailed}
+
+## The id of the directory `d` with `files`.
+fn id(files: List[(String, String)]) -> String {
+  observe([], files, [], || {
+    (|| Workspace.own_id(Workspace.directory("tool", "./d")).or("unknown"))() escape {
+      StepFailed(message:, ..) -> message
+    }
+  }).result
+}
+
+@test
+fn a_directory_tells_by_names_and_contents() {
+  start = [("./d/a", "1"), ("./d/b/c", "2")]
+  same = id(start)
+  assert same != "unknown"
+  assert id(start.append([("./other", "1")])) == same
+  [
+    [("./d/a", "2"), ("./d/b/c", "2")],
+    [("./d/a", "1")],
+    [("./d/a", "1"), ("./d/c", "2")],
+    start.append([("./d/new", "")]),
+    start.append([("./d/.hidden", "")]),
+  ].each(|files| assert id(files) != same)
+}
+
+@test
+fn what_changes_by_itself_is_not_looked_at() {
+  start = [("./d/a", "1")]
+  assert id(start.append([("./d/.git/HEAD", "1"), ("./d/.DS_Store", "1")])) == id(start)
+}
+
+@test
+fn a_directory_has_to_be_there() {
+  assert id([]) == "`./d` is not a directory"
+}
