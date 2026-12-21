@@ -4,8 +4,8 @@ import Std.Task
 
 import Cidery.CCompile.{Cc, cc}
 import Cidery.Emela.{Emela, emela_c, emela_js, emela_project}
-import Cidery.Local.{Local}
-import Cidery.Report.{show_path}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{BunBuild, bundle}
 
 fn main() {

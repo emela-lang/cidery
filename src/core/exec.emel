@@ -3,10 +3,10 @@
 import Std.Command
 import Std.Command.{Output}
 
-import Kinds.{Executable}
-import Progress.{file_name}
-import Runner.{Runner}
-import Workspace.{StepFailed, Workspace}
+import Core.Kinds.{Executable}
+import Core.Progress.{file_name}
+import Core.Runner.{Runner}
+import Core.Workspace.{StepFailed, Workspace}
 
 ## Runs `program` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
 ## the step: the code is in the Output. Its standard input is empty.

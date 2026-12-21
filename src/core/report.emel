@@ -4,9 +4,9 @@ import Std.Bytes.{Bytes}
 import Std.Command.{Exited, Output, Signaled}
 import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 
-import Kinds.{Artifact}
-import Runner.{Runner}
-import Workspace.{Workspace}
+import Core.Kinds.{Artifact}
+import Core.Runner.{Runner}
+import Core.Workspace.{Workspace}
 
 ## Prints the path of `artifact`.
 pub fn show_path[A: Artifact](artifact: A) -> ExitCode uses { Runner, Workspace } {

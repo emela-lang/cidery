@@ -2,11 +2,11 @@ import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 
 import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundle}
-import Cidery.Kinds.{JsModule}
-import Cidery.Runner.{Runner}
+import Cidery.Core.Kinds.{JsModule}
+import Cidery.Core.Runner.{Runner}
 import Modules.{js_file}
-import Cidery.Testing.{Seen, exited, observe}
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Core.Testing.{Seen, exited, observe}
+import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 fn outcome() -> String uses { Bundler, FileSystem, Runner, Workspace } {
   ws <- Workspace

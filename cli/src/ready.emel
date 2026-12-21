@@ -8,9 +8,9 @@ import Std.Process.{Stderr}
 
 import Cidery.CCompile.{CCompile, cc}
 import Cidery.Emela.{CompileFailed, EmelaCompile}
-import Cidery.Runner.{Runner}
-import Cidery.Workspace
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace
+import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 import Pipelines.{Pipeline, inside}
 

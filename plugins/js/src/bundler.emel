@@ -8,10 +8,10 @@ import Std.Command
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
-import Cidery.Kinds.{Artifact, JsModule}
-import Cidery.Options.{Options, with_options}
-import Cidery.Runner.{Runner}
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Core.Kinds.{Artifact, JsModule}
+import Cidery.Core.Options.{Options, with_options}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 ## Bundles `entry` and the modules it imports into one ES module.
 pub fn bundle(entry: JsModule) -> JsModule fails StepFailed uses { Bundler } {

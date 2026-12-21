@@ -7,11 +7,11 @@ import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
-import Kinds.{Executable}
-import Options.{Options, with_options}
-import Runner.{Runner}
-import Workspace
-import Workspace.{File, StepFailed, Workspace}
+import Core.Kinds.{Executable}
+import Core.Options.{Options, with_options}
+import Core.Runner.{Runner}
+import Core.Workspace
+import Core.Workspace.{File, StepFailed, Workspace}
 
 ## Compiles and links `unit`.
 pub fn cc(unit: CUnit) -> Executable fails StepFailed uses { CCompile } {
@@ -42,7 +42,7 @@ pub layer Cc { CcCli(program: "cc", args: [], reads: []) }
 
 ## Runs a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script).
 ## `program` is its name on PATH or its path, and `args` come after the sources and the libraries,
-## where they take precedence. `reads` are the files that it reads because of `args` (Cidery.Options).
+## where they take precedence. `reads` are the files that it reads because of `args` (Cidery.Core.Options).
 pub handler CcCli(program: String, args: List[String], reads: List[String]): CCompile {
   init(program: String, args: List[String], reads: List[String]) { Self(program:, args:, reads:) }
 

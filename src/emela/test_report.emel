@@ -9,8 +9,8 @@ import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
 import Blush.{Ink, Plain, bold, dim, green, red}
 
 import Emela.{TestPlan}
-import Report
-import Runner.{Runner}
+import Core.Report
+import Core.Runner.{Runner}
 
 ## The results of the tests of `plan` in `output`.
 pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {

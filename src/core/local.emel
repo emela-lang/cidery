@@ -5,11 +5,11 @@
 import Std.Process.{Process}
 import Std.Queue.{Queue}
 
-import Plan.{Node}
-import Progress.{ProgressToStderr}
-import Runner.{RunOrPlan}
-import Terminal.{StdoutInk, SystemTerminal}
-import Workspace.{LocalWorkspace}
+import Core.Plan.{Node}
+import Core.Progress.{ProgressToStderr}
+import Core.Runner.{RunOrPlan}
+import Core.Terminal.{StdoutInk, SystemTerminal}
+import Core.Workspace.{LocalWorkspace}
 
 ## Runs the pipeline here, or plans it, and keeps what the steps make in `.cidery`.
 pub layer Local {

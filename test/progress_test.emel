@@ -3,7 +3,7 @@
 import Blush
 import Blush.{Colored, Plain}
 
-import Progress.{Broken, Done, Kept, Started, file_name, line}
+import Core.Progress.{Broken, Done, Kept, Started, file_name, line}
 
 @test
 fn a_line_tells_what_is_made_out_of_what() {

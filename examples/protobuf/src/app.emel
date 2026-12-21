@@ -2,9 +2,9 @@
 
 import Cidery.CCompile.{Cc, cc}
 import Cidery.Emela.{Emela, emela_c, emela_project}
-import Cidery.Exec.{exec}
-import Cidery.Local.{Local}
-import Cidery.Report.{show}
+import Cidery.Core.Exec.{exec}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show}
 
 fn main() {
   with Local, Emela, Cc {

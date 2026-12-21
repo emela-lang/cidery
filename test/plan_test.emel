@@ -1,7 +1,7 @@
 import Blush
 import Blush.{Colored, Plain}
 
-import Plan.{Create, Keep, Mark, Node, Replace, Source, Start, render}
+import Core.Plan.{Create, Keep, Mark, Node, Replace, Source, Start, render}
 
 fn file(id: String, from: String, mark: Mark, step: String, about: String) -> Node {
   Node(id: Some(id), from: [from], mark:, name: id, step:, about:, details: [])

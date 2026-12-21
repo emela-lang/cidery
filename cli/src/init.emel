@@ -3,8 +3,8 @@
 import Std.Command
 import Std.FileSystem.{FileSystem}
 
-import Cidery.Runner.{Runner}
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 ## The files to write, with their texts. `home` is a clone of Cidery, with one of Blush next to it.
 pub fn files(home: String) -> List[(String, String)] {
@@ -36,8 +36,8 @@ pub fn files(home: String) -> List[(String, String)] {
     # Makes one minified JS file.
 
     import Cidery.Emela.{Emela, emela_js, emela_project}
-    import Cidery.Local.{Local}
-    import Cidery.Report.{show_path}
+    import Cidery.Core.Local.{Local}
+    import Cidery.Core.Report.{show_path}
     import CideryJs.Bundler.{Rolldown, bundle}
 
     fn main() {
@@ -50,9 +50,9 @@ pub fn files(home: String) -> List[(String, String)] {
 
     import Cidery.CCompile.{Cc, cc}
     import Cidery.Emela.{Emela, emela_c, emela_project}
-    import Cidery.Exec.{exec}
-    import Cidery.Local.{Local}
-    import Cidery.Report.{show}
+    import Cidery.Core.Exec.{exec}
+    import Cidery.Core.Local.{Local}
+    import Cidery.Core.Report.{show}
 
     fn main() {
       with Local, Emela, Cc { emela_project(".") |> emela_c |> cc |> exec([]) |> show }
@@ -79,7 +79,7 @@ pub fn init(home: Option[String]) -> List[String]
   }
   if !fs.exists("Pome.toml") { stop("there is no Pome.toml here: start in a project of Emela") }
   if fs.exists("build") { stop("`build` is there already") }
-  ["#{home}/src/runner.emel", "#{home}/../blush/Pome.toml"].each(|file| {
+  ["#{home}/src/core/runner.emel", "#{home}/../blush/Pome.toml"].each(|file| {
     if !fs.exists(file) {
       stop("`#{file}` is not found: `#{home}` has to be a clone of Cidery, next to one of Blush")
     }

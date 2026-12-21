@@ -6,10 +6,10 @@ import Std.Dynamic.{Encode}
 import Std.FileSystem.{FileSystem}
 import Std.Json
 
-import Cidery.Generated.{Generated}
-import Cidery.Kinds.{Artifact}
-import Cidery.Runner.{Runner}
-import Cidery.Workspace.{File, StepFailed, Workspace, files_under}
+import Cidery.Core.Generated.{Generated}
+import Cidery.Core.Kinds.{Artifact}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace.{File, StepFailed, Workspace, files_under}
 
 ## `buf` from PATH.
 pub layer Buf { BufCli(program: "buf", args: []) }

@@ -1,8 +1,8 @@
 # `bundle.emel` with another bundler.
 
 import Cidery.Emela.{Emela, emela_js, emela_project}
-import Cidery.Local.{Local}
-import Cidery.Report.{show_path}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{Esbuild, bundle}
 
 fn main() {

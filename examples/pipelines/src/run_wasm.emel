@@ -1,8 +1,8 @@
 # Runs the app on Wasmtime.
 
 import Cidery.Emela.{Emela, emela_wasm, emela_project}
-import Cidery.Local.{Local}
-import Cidery.Report.{show}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show}
 import Cidery.WasmHost.{Wasmtime, run_wasm}
 
 fn main() {

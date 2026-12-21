@@ -1,8 +1,8 @@
 import Host.{HostCli, run_js}
-import Cidery.Report
+import Cidery.Core.Report
 import Modules.{js_file}
-import Cidery.Testing.{exited, observe}
-import Cidery.Workspace.{StepFailed}
+import Cidery.Core.Testing.{exited, observe}
+import Cidery.Core.Workspace.{StepFailed}
 
 @test
 fn it_runs_the_program_with_its_arguments() {

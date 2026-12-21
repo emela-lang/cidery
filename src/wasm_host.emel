@@ -3,10 +3,10 @@
 import Std.Command
 import Std.Command.{Output}
 
-import Kinds.{WasmComponent}
-import Progress.{file_name}
-import Runner.{Runner}
-import Workspace.{StepFailed, Workspace}
+import Core.Kinds.{WasmComponent}
+import Core.Progress.{file_name}
+import Core.Runner.{Runner}
+import Core.Workspace.{StepFailed, Workspace}
 
 ## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
 ## the step: the code is in the Output. Its standard input is empty.

@@ -3,10 +3,10 @@
 import Std.FileSystem.{FileSystem}
 
 import Modules.{js_file, with_module}
-import Cidery.Kinds.{Artifact, JsModule}
-import Cidery.Testing.{observe}
-import Cidery.Workspace
-import Cidery.Workspace.{File, StepFailed, Workspace}
+import Cidery.Core.Kinds.{Artifact, JsModule}
+import Cidery.Core.Testing.{observe}
+import Cidery.Core.Workspace
+import Cidery.Core.Workspace.{File, StepFailed, Workspace}
 
 fn js(file: File, needs: List[String]) -> JsModule {
   JsModule(file:, needs:)
@@ -68,4 +68,31 @@ fn a_js_file_is_taken_and_others_are_refused() {
   assert entered("a.mjs") == "./a.mjs"
   assert entered("a.txt").contains("`a.txt` is not a JS module")
   assert entered("b.mjs").contains("is not a JS module")
+}
+
+## The id that a step sees of an entry `a`, which needs `needs`, after the package `m` is provided
+## by a module with the id `id`, which needs `more`. `unknown` if there is none.
+fn id_after(needs: List[String], id: Option[String], more: List[String]) -> String {
+  observe([], [], [], || {
+    ws <- Workspace
+    entry = JsModule(file: ws.made("a.mjs", Some("1")), needs:)
+    module = JsModule(file: ws.made("m.mjs", id), needs: more)
+    (|| {
+      both = with_module(entry, "m", module)
+      Workspace.own_id(Artifact.file(both)).or("unknown")
+    })() escape { StepFailed(message:, ..) -> message }
+  }).result
+}
+
+@test
+fn the_id_is_of_both_modules() {
+  assert id_after(["m"], Some("2"), []) == id_after(["m"], Some("2"), [])
+  assert id_after(["m"], Some("2"), []) != id_after(["m"], Some("3"), [])
+}
+
+@test
+fn the_id_is_unknown_while_something_is() {
+  assert id_after(["m", "other"], Some("2"), []) == "unknown"
+  assert id_after(["m"], None, []) == "unknown"
+  assert id_after(["m"], Some("2"), ["other"]) == "unknown"
 }

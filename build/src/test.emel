@@ -3,8 +3,8 @@
 import Cidery.CCompile.{Cc, cc}
 import Cidery.Emela.{Emela, emela_c_tests, emela_js_tests, emela_project}
 import Cidery.Emela.TestReport.{read_tests, show_all_tests}
-import Cidery.Exec.{exec}
-import Cidery.Local.{Local}
+import Cidery.Core.Exec.{exec}
+import Cidery.Core.Local.{Local}
 import CideryJs.Host.{Node, run_js}
 
 fn main() {

@@ -8,10 +8,10 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 import Std.Process.{EXIT_SUCCESS, ExitCode}
 
-import Kinds.{Artifact}
-import Runner.{Runner}
-import Workspace
-import Workspace.{File, StepFailed, Workspace}
+import Core.Kinds.{Artifact}
+import Core.Runner.{Runner}
+import Core.Workspace
+import Core.Workspace.{File, StepFailed, Workspace}
 
 ## Files of source code: `names` in the directory `dir`.
 pub type Generated(dir: File, names: List[String])

@@ -5,7 +5,7 @@ import Std.Process.{Stderr}
 import Blush
 import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red}
 
-import Terminal.{Terminal}
+import Core.Terminal.{Terminal}
 
 pub effect Progress {
   ## The warnings of a program, as text that ends with a newline, or `""`.

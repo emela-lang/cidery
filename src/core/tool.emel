@@ -3,7 +3,7 @@
 import Std.Bytes.{Bytes}
 import Std.Command.{Command, Request, Output, ProgramNotFound, OutputTooLarge, CommandFailure}
 
-import Workspace.{StepFailed}
+import Core.Workspace.{StepFailed}
 
 ## Runs `request` as the step `step`, and fails with what the tool wrote when it does not exit with
 ## code 0.

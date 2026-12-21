@@ -1,7 +1,7 @@
-import Exec.{exec, install_as}
-import Kinds.{Executable}
-import Testing.{Seen, observe}
-import Workspace.{StepFailed, Workspace}
+import Core.Exec.{exec, install_as}
+import Core.Kinds.{Executable}
+import Core.Testing.{Seen, observe}
+import Core.Workspace.{StepFailed, Workspace}
 
 fn installed(args: List[String]) -> Seen {
   observe(args, [("./o/main", "")], [], || {

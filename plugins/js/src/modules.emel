@@ -4,10 +4,11 @@
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
-import Cidery.Kinds.{JsModule, provide}
-import Cidery.Progress.{file_name}
-import Cidery.Runner.{Runner}
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Core.Kinds.{JsModule}
+import Cidery.Core.Progress.{file_name}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace
+import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 ## Where a pipeline starts with JS that is there: the ES module at `path`. What it imports is not
 ## looked at, so the steps after it always run.
@@ -50,6 +51,17 @@ pub fn with_module(entry: JsModule, name: String, module: JsModule) -> JsModule
 
   runner.did("with_module", module.file, name, None, "in #{file_name(ws.locate(entry.file))}")
   provide(entry, name, module)
+}
+
+## `entry`, which finds `module` under `name` and is as well known as both.
+fn provide(entry: JsModule, name: String, module: JsModule) -> JsModule {
+  id = (Workspace.own_id(entry.file), Workspace.own_id(module.file)) match {
+    (Some(entry), Some(module)) -> Some(Workspace.digest([name, entry, module]))
+    _                           -> None
+  }
+
+  needs = entry.needs.filter(|needed| needed != name).append(module.needs)
+  JsModule(file: Workspace.with_id(entry.file, id), needs:)
 }
 
 fn directory(path: String) -> String {

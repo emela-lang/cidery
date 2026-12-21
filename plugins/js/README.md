@@ -5,8 +5,8 @@ modules of several compilers in one program.
 
 ```emela
 import Cidery.Emela.{Emela, emela_js, emela_project}
-import Cidery.Local.{Local}
-import Cidery.Report.{show}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show}
 import CideryJs.Bundler.{Rolldown, bundle}
 import CideryJs.Host.{Node, run_js}
 

@@ -7,9 +7,9 @@ import Std.Process.{Args, EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stderr, Stdout}
 import Blush.{Ink, bold, color, dim, pad_end}
 import Cidery.CCompile.{Cc}
 import Cidery.Emela.{CompileFailed, Emela}
-import Cidery.Local.{Local}
-import Cidery.Progress.{Silent}
-import Cidery.Workspace.{StepFailed}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Progress.{Silent}
+import Cidery.Core.Workspace.{StepFailed}
 
 import Handover.{Exec, Handover}
 import Init

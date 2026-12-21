@@ -1,8 +1,8 @@
 import WasmHost.{WasmtimeCli, run_wasm}
-import Report
-import Kinds.{WasmComponent}
-import Testing.{exited, observe}
-import Workspace.{StepFailed, Workspace}
+import Core.Report
+import Core.Kinds.{WasmComponent}
+import Core.Testing.{exited, observe}
+import Core.Workspace.{StepFailed, Workspace}
 
 @test
 fn it_runs_the_program_with_its_arguments() {

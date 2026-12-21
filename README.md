@@ -7,8 +7,8 @@ the `with` names the ones to use.
 
 ```emela
 import Cidery.Emela.{Emela, emela_js, emela_project}
-import Cidery.Local.{Local}
-import Cidery.Report.{show_path}
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{Rolldown, bundle}
 
 fn main() {
@@ -54,7 +54,8 @@ neither is not for Cidery:
 
 ## Plugins
 
-These come with Cidery, as modules:
+`Cidery.Core` has what every pipeline and every plugin needs, and knows no tool and no language. The
+tools are plugins. These come with Cidery, as modules:
 
 | Module | `with` | Steps | Needs on PATH |
 |---|---|---|---|
@@ -74,7 +75,7 @@ pipelines next to Cidery:
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
 Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
-`Rolldown`. `Emela` has no privilege: it uses the rest of Cidery as a plugin in another Pome does.
+`Rolldown`. `Emela` has no privilege: it uses `Cidery.Core` as a plugin in another Pome does.
 
 There are two kinds:
 
@@ -84,7 +85,7 @@ There are two kinds:
 - A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
   the same pipeline
 
-Cidery has the steps that need no tool: `exec`, `install_as`, `write_to`, `show`, `show_path`.
+`Cidery.Core` has the steps that need no tool: `exec`, `install_as`, `write_to`, `show`, `show_path`.
 
 ## Start
 
@@ -256,7 +257,7 @@ Branches that do not need each other can run at the same time, with `Std.Task`:
 
 ## Generated code
 
-Code that a tool writes is a pipeline of its own, which ends with `write_to` of `Cidery.Generated`:
+Code that a tool writes is a pipeline of its own, which ends with `write_to` of `Cidery.Core.Generated`:
 
 ```emela
 with Local, Emela, Buf {
@@ -311,7 +312,8 @@ wrote; a change of the source that does not change the output, such as a comment
 
 ## Writing a plugin
 
-A plugin is a Pome, in any repository. By convention its name is `cidery-<tool>`, which makes the
+A plugin is a Pome, in any repository. It depends on Cidery and imports only `Cidery.Core`, unless it
+is for another plugin. By convention its name is `cidery-<tool>`, which makes the
 import `Cidery<Tool>`. [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) adds a language in one
 file, and `plugins/js/src/host.emel` has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
 handler that runs the tool, and a layer with the usual options.
@@ -321,7 +323,7 @@ turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
-| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. For options of the pipeline, pass one through `with_options` of `Cidery.Options` |
+| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. For options of the pipeline, pass one through `with_options` of `Cidery.Core.Options` |
 | `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |
@@ -329,14 +331,14 @@ turns a failure into `StepFailed`:
 
 `Workspace` opens a `File` (`locate`) and gives a directory for the output (`output`). What goes from
 one step to the next is a type with a `File` in it, such as `JsModule(file:, needs:)`, `Executable` or
-`WasmComponent` of `Cidery.Kinds`. A compiler returns one with `ws.made(path, id)`, where `id` tells
+`WasmComponent` of `Cidery.Core.Kinds`. A compiler returns one with `ws.made(path, id)`, where `id` tells
 what is in the output, or `text_file(step, path)`, which makes it from the contents. The steps after
 it are cached by `id`. `needs` are the packages that a JS module imports.
 
 For a kind of its own, such as a project of its language, a plugin has an `opaque` type with an `impl`
 of `Artifact`, and a step that looks at the path and makes one. Nobody else can.
 
-`Cidery.Testing` has `observe`, which runs a pipeline without starting a program and gives the command
+`Cidery.Core.Testing` has `observe`, which runs a pipeline without starting a program and gives the command
 lines. See `test/cc_test.emel`.
 
 `File` is opaque, and only `Workspace` opens it. A fn without `Workspace` in its `uses` cannot look at

@@ -6,11 +6,11 @@ import Std.FileSystem.{FileSystem}
 
 import Blush
 import Blush.{Colored, Plain}
-import Progress.{Progress}
-import Runner.{Runner}
-import Testing.{Seen, exited, observe}
-import Workspace
-import Workspace.{StepFailed, Workspace}
+import Core.Progress.{Progress}
+import Core.Runner.{Runner}
+import Core.Testing.{Seen, exited, observe}
+import Core.Workspace
+import Core.Workspace.{StepFailed, Workspace}
 import Emela.{
   CompileFailed,
   EmelaCli,
@@ -23,7 +23,7 @@ import Emela.{
   emela_js_tests,
   emela_project,
 }
-import Kinds.{Artifact}
+import Core.Kinds.{Artifact}
 import Emela.TestReport
 import Emela.TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
 

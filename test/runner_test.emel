@@ -9,11 +9,11 @@ import Std.Queue.{Queue}
 import Std.State.{State}
 
 import Blush.{Plain}
-import Progress.{Silent}
-import Runner.{RunOrPlan, Runner}
-import Testing.{Arguments, Stopped}
-import Plan.{Node}
-import Workspace.{LocalWorkspace, StepFailed, Workspace}
+import Core.Progress.{Silent}
+import Core.Runner.{RunOrPlan, Runner}
+import Core.Testing.{Arguments, Stopped}
+import Core.Plan.{Node}
+import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
 ## the arguments, except for `--version`.

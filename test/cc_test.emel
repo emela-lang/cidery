@@ -1,7 +1,7 @@
 import CCompile.{CUnit, CcCli, cc}
 import Std.FileSystem.{FileSystem}
-import Testing.{exited, observe}
-import Workspace.{StepFailed, Workspace}
+import Core.Testing.{exited, observe}
+import Core.Workspace.{StepFailed, Workspace}
 
 ## The commands for a unit that is compiled, and again after `change`. `cc` says that it reads
 ## `main.c` and `/h/host.h`.

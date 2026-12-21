@@ -11,12 +11,12 @@ import Std.FileSystem.{FileSystem}
 import Std.Queue.{Queue}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
-import Plan
-import Plan.{Create, Keep, Node, Replace, Source, Start}
-import Progress.{Broken, Done, Kept, Progress, Started, file_name}
-import Tool
-import Workspace
-import Workspace.{File, StepFailed, Workspace}
+import Core.Plan
+import Core.Plan.{Create, Keep, Node, Replace, Source, Start}
+import Core.Progress.{Broken, Done, Kept, Progress, Started, file_name}
+import Core.Tool
+import Core.Workspace
+import Core.Workspace.{File, StepFailed, Workspace}
 
 pub effect Runner {
   ## A pipeline starts with `file`.

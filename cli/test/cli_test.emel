@@ -4,10 +4,10 @@ import Std.Process.{Stderr}
 
 import Cidery.CCompile.{CCompile, CUnit, Cc}
 import Cidery.Emela.{Checked, CompileFailed, EmelaCompile, Tests}
-import Cidery.Kinds.{JsModule, WasmComponent}
-import Cidery.Runner.{Runner}
-import Cidery.Testing.{exited, observe}
-import Cidery.Workspace.{StepFailed, Workspace}
+import Cidery.Core.Kinds.{JsModule, WasmComponent}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Testing.{exited, observe}
+import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 import Init
 import Main.{Help, Init, ListAll, Start, Wrong, parse}
@@ -163,7 +163,7 @@ fn started(files: List[(String, String)], home: Option[String]) -> String {
 }
 
 const HOME: List[(String, String)] = [
-  ("../cidery/src/runner.emel", ""),
+  ("../cidery/src/core/runner.emel", ""),
   ("../cidery/../blush/Pome.toml", ""),
 ]
 
@@ -180,6 +180,6 @@ fn init_does_not_touch_what_is_there() {
   assert started(files, Some("../cidery")) == "`build` is there already"
   assert started([], Some("../cidery")).starts_with("there is no Pome.toml here")
   assert started([("Pome.toml", "")], Some("../nope")).contains(
-    "`../nope/src/runner.emel` is not found",
+    "`../nope/src/core/runner.emel` is not found",
   )
 }

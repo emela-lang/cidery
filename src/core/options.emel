@@ -5,8 +5,8 @@
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
-import Workspace
-import Workspace.{File, StepFailed, Workspace, text_file}
+import Core.Workspace
+import Core.Workspace.{File, StepFailed, Workspace, text_file}
 
 ## `args` are added to the command line of the tool, and run in the directory of the tool.
 ##

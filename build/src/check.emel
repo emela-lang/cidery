@@ -1,7 +1,7 @@
 # Looks for errors in every Pome here, and whether they are formatted.
 
 import Cidery.Emela.{Emela, emela_check, emela_format_check, emela_project}
-import Cidery.Local.{Local}
+import Cidery.Core.Local.{Local}
 
 const POMES: List[String] = [
   ".",

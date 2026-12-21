@@ -11,10 +11,10 @@ import Std.State.{State}
 
 import Blush.{Plain}
 
-import Plan.{Node}
-import Progress.{Progress, Silent}
-import Runner.{RunOrPlan, Runner}
-import Workspace.{LocalWorkspace, Workspace}
+import Core.Plan.{Node}
+import Core.Progress.{Progress, Silent}
+import Core.Runner.{RunOrPlan, Runner}
+import Core.Workspace.{LocalWorkspace, Workspace}
 
 ## What a pipeline did. `commands` are the command lines, in order.
 pub type Seen(result: String, commands: List[String], printed: String) derive Eq, Show

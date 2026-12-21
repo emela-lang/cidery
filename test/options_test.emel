@@ -1,9 +1,9 @@
 import Std.FileSystem.{FileSystem}
 
-import Options.{Options, with_options}
-import Testing.{observe}
-import Workspace
-import Workspace.{StepFailed, Workspace}
+import Core.Options.{Options, with_options}
+import Core.Testing.{observe}
+import Core.Workspace
+import Core.Workspace.{StepFailed, Workspace}
 
 const FILES: List[(String, String)] = [("a.config", "1"), ("b.mjs", "1"), ("/abs.config", "1")]
 

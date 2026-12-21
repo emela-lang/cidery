@@ -4,8 +4,8 @@
 
 ```emela
 import Cidery.Emela.{Emela, emela_format}
-import Cidery.Generated.{write_to}
-import Cidery.Local.{Local}
+import Cidery.Core.Generated.{write_to}
+import Cidery.Core.Local.{Local}
 import CideryProtobuf.{Buf, proto_module, protoc_emela}
 
 fn main() {

@@ -1,5 +1,5 @@
-import Cidery.Testing.{Seen, exited, observe}
-import Cidery.Workspace.{StepFailed}
+import Cidery.Core.Testing.{Seen, exited, observe}
+import Cidery.Core.Workspace.{StepFailed}
 
 import Lib.{BufCli, proto_module, protoc_emela}
 
