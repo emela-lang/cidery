@@ -86,6 +86,15 @@ pub fn passed[A](check: Check[A]) -> A fails NotPassed {
   }
 }
 
+## That a check has passed, for a step that must not run without checks, such as a deployment.
+pub opaque type Proof(name: String)
+
+## Fails as `passed` does. Nothing else makes a `Proof`.
+pub fn proof[A](check: Check[A]) -> Proof fails NotPassed {
+  _ = passed(check)
+  Proof(name: check.name)
+}
+
 ## Runs `body`, and prints how each `check` in it ended. The exit code tells whether all passed. It is a
 ## failure if there was no check, or if `body` failed outside of one.
 ##
