@@ -1,0 +1,70 @@
+name: Release
+
+# The tag vX.Y.Z makes a GitHub Release with the command `cidery` for each platform that has a prebuilt
+# `emela`. The tags of the other Pomes, such as presses/js/vX.Y.Z, need none: `*` does not match a `/`.
+on:
+  push:
+    tags: ['v*']
+  # Only builds, to see that a release will work.
+  pull_request:
+    paths: ['.github/workflows/release.yml', 'cli/**', 'build/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          # Not the latest: the executable needs the glibc of the machine that made it, or a later one.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emela-lang/setup-emela@v1
+        with:
+          version: 0.29.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: emela run build/src/cli.emel
+      - name: The version is the one of the tag
+        if: github.ref_type == 'tag'
+        run: |
+          test "$(dist/cidery --version)" = "cidery ${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Pome.toml
+      - name: It makes and runs a pipeline
+        run: |
+          emela new "$RUNNER_TEMP/app"
+          cd "$RUNNER_TEMP/app"
+          "$GITHUB_WORKSPACE/dist/cidery" init "$GITHUB_WORKSPACE"
+          "$GITHUB_WORKSPACE/dist/cidery" native
+      - name: Pack
+        env:
+          NAME: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}-${{ matrix.target }}
+        run: tar -czf "cidery-$NAME.tar.gz" -C dist cidery -C .. LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: cidery-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" cidery-*.tar.gz --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

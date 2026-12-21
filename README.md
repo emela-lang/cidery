@@ -169,9 +169,16 @@ It is for a tool that makes one file. `tar` above is a step as any other: in a P
 
 ## Start
 
-Cidery is an experiment, and needs Emela 0.29.2 or later.
+Cidery is an experiment, and needs Emela 0.29.2 or later. In a project of Emela, with
+[`cidery` installed](#install):
 
-To build a program of your own, put the pipelines in a project next to it, such as `build/`:
+```sh
+cidery init              # makes build/ with two pipelines
+cidery                   # lists them
+cidery native            # runs one
+```
+
+`cidery` is not needed to run a pipeline, only shorter. Without it, put the pipelines in a project next to it, such as `build/`:
 
 ```
 my-app/
@@ -219,24 +226,36 @@ emela run src/bundle.emel
 emela run src/test_native.emel
 ```
 
-## The command `cidery`
+## Install
 
-`cli/` is a command that saves typing. It needs `emela` and `cc` on your PATH:
+The command `cidery` is prebuilt for macOS (Apple Silicon) and Linux (x86_64). When it runs, it needs
+`emela` and a C compiler (`cc`) on your PATH.
+
+With [mise](https://mise.jdx.dev), which gets `emela` as well:
 
 ```sh
-(cd build && emela pome install)
+mise use -g github:emela-lang/emela github:emela-lang/cidery
+```
+
+Without `-g`, they go in the `mise.toml` of your project, so everyone there has the same versions.
+
+Without mise, take the archive for your machine from the
+[releases](https://github.com/emela-lang/cidery/releases), and put `cidery` in a directory on your PATH:
+
+```sh
+target=aarch64-apple-darwin    # or x86_64-unknown-linux-gnu
+curl -fsSL "https://github.com/emela-lang/cidery/releases/download/v0.1.0/cidery-v0.1.0-$target.tar.gz" |
+  tar -xz -C ~/.local/bin cidery
+```
+
+From the source, in a clone of this repository, with Node.js as well:
+
+```sh
 emela run build/src/cli.emel       # makes dist/cidery
-cp dist/cidery ~/.local/bin/       # or another directory on your PATH
+cp dist/cidery ~/.local/bin/
 ```
 
-In a project of Emela:
-
-```sh
-cidery init              # makes build/ with two pipelines
-cidery                   # lists them
-cidery plan native
-cidery native
-```
+## The command `cidery`
 
 | | |
 |---|---|
