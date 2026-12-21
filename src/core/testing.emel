@@ -2,7 +2,7 @@
 
 import Std.Bytes
 import Std.Clock.{Clock}
-import Std.Command.{Command, Exited, Output, Request}
+import Core.Command.{Command, Exited, Output, Request}
 import Std.Env.{Env}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Instant
@@ -30,6 +30,7 @@ pub fn observe(
   answers: List[(String, Output)],
   body: fn() -> String uses {
     Async,
+    Env,
     FileSystem,
     Ink,
     Machine,

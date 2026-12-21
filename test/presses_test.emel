@@ -38,10 +38,11 @@ fn the_presses_in_other_pomes_need_only_core() {
 }
 
 @test
-fn no_press_imports_emela() {
+fn no_other_press_imports_emela() {
   with Process {
     importing = others("src", []).filter(|line| {
-      line.ends_with("import Emela") || line.contains("import Emela.")
+      !line.starts_with("emela.emel: ")
+        && (line.ends_with("import Emela") || line.contains("import Emela."))
     })
     assert importing == []
   }

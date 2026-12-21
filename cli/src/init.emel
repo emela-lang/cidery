@@ -1,15 +1,28 @@
 # `cidery init`: the first pipelines of a project of Emela.
 
-import Std.Command
+import Cidery.Core.Command
 import Std.FileSystem.{FileSystem}
 
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-## The files to write, with their texts. `home` is a clone of Cidery.
-pub fn files(home: String) -> List[(String, String)] {
-  # The paths in the manifest are relative to `build`.
-  from = if home.starts_with("/") { home } else { "../#{home}" }
+## The files to write, with their texts. `home` is a clone of Cidery to use in place of the release.
+pub fn files(home: Option[String]) -> List[(String, String)] {
+  replace = home match {
+    None -> ""
+    Some(home) -> {
+      # The paths in the manifest are relative to `build`.
+      from = if home.starts_with("/") { home } else { "../#{home}" }
+      """
+        # A clone of Cidery in place of the release.
+        [replace]
+        "github.com/emela-lang/cidery" = { path = "#{from}" }
+        "github.com/emela-lang/cidery/presses/js" = { path = "#{from}/presses/js" }
+
+
+        """
+    }
+  }
   manifest = """
     # The pipelines of this project. `cidery` lists them.
 
@@ -22,12 +35,7 @@ pub fn files(home: String) -> List[(String, String)] {
     "github.com/emela-lang/cidery" = "v0.1.0"
     "github.com/emela-lang/cidery/presses/js" = "v0.1.0"
 
-    # Until there is a release of Cidery.
-    [replace]
-    "github.com/emela-lang/cidery" = { path = "#{from}" }
-    "github.com/emela-lang/cidery/presses/js" = { path = "#{from}/presses/js" }
-
-    [external]
+    #{replace}[external]
     allow = ["github.com/emela-lang/cidery"]
 
     """
@@ -47,14 +55,13 @@ pub fn files(home: String) -> List[(String, String)] {
   native = """
     # Builds an executable and runs it.
 
-    import Cidery.CCompile.{cc}
-    import Cidery.Emela.{emela_c, emela_project}
+    import Cidery.Emela.{emela_native, emela_project}
     import Cidery.Core.Exec.{exec}
     import Cidery.Core.Local.{Local}
     import Cidery.Core.Report.{show}
 
     fn main() {
-      with Local { emela_project(".") |> emela_c |> cc |> exec([]) |> show }
+      with Local { emela_project(".") |> emela_native |> exec([]) |> show }
     }
 
     """
@@ -72,15 +79,16 @@ pub fn init(home: Option[String]) -> List[String]
   fs <- FileSystem
   runner <- Runner
   ws <- Workspace
-  home = home match {
-    Some(home) -> home
-    None -> stop("give the path of a clone of Cidery: `cidery init ../cidery`, or set CIDERY_HOME")
-  }
   if !fs.exists("Pome.toml") { stop("there is no Pome.toml here: start in a project of Emela") }
   if fs.exists("build") { stop("`build` is there already") }
-  file = "#{home}/src/core/runner.emel"
-  if !fs.exists(file) {
-    stop("`#{file}` is not found: `#{home}` has to be a clone of Cidery")
+  home match {
+    None -> ()
+    Some(home) -> {
+      file = "#{home}/src/core/runner.emel"
+      if !fs.exists(file) {
+        stop("`#{file}` is not found: `#{home}` has to be a clone of Cidery")
+      }
+    }
   }
   files = files(home)
   (|| {

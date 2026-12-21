@@ -1,7 +1,7 @@
 # Wasmtime, which runs a component of WASI 0.3.
 
-import Std.Command
-import Std.Command.{Output}
+import Core.Command
+import Core.Command.{Output}
 
 import Core.Artifacts.{WasmComponent}
 import Core.Progress.{file_name}
