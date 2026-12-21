@@ -10,7 +10,7 @@ import Std.Task
 
 import Core.Live
 import Core.Live.{ERASE}
-import Core.Progress.{Done, Job, Progress, ProgressToStderr, working}
+import Core.Progress.{Board, Done, Progress, ProgressToStderr, working}
 import Core.Terminal.{Terminal}
 
 @test
@@ -65,7 +65,7 @@ fn written(terminal: Bool, term: String, body: fn() -> () uses { Async, Clock, P
         TestClock,
         Screen(on: terminal),
         Variables(term:),
-        Queue[List[Job]](capacity: 1),
+        Queue[Board](capacity: 1),
         ProgressToStderr,
       ) { body() }
     })

@@ -11,18 +11,24 @@
 #       })
 #     })
 #
+# `group` puts the checks of one thing together, such as those of a project. While they run, only the checks
+# are shown, and not the steps in them: a line for each group or check that has ended.
+#
 # What a check gives is a `Check`, which only `passed` opens. So a step cannot take the result of a
 # check that failed.
 
 import Std.Cause
+import Std.Clock.{Clock}
 import Std.Exit
 import Std.Exit.{Failure, Success}
+import Std.Instant.{Instant}
 import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
 import Std.Queue.{Queue}
 
 import Blush.{Ink, bold, dim, green, red, yellow}
 
-import Core.Progress.{Progress}
+import Core.Progress
+import Core.Progress.{Broken, Done, Progress, taken, working_check}
 import Core.Runner.{Runner}
 
 ## What a check gave. `value` is None if it did not pass.
@@ -43,20 +49,47 @@ enum Outcome {
 }
   derive Eq
 
-type Line(name: String, outcome: Outcome) derive Eq
+## `group` is `""` for a check in none.
+type Line(group: String, name: String, outcome: Outcome) derive Eq
 
 ## Where the checks write how they ended. Only `checks` has it.
 pub effect Checks {
   fn record(line: Line) -> ()
+  ## The checks of `group` that have ended.
+  fn ended(group: String) -> List[Line]
+  ## Whether each is shown when it has ended. A plan has nothing to say about those that pass.
+  fn shown() -> Bool
+}
+
+## The group that a check is in. `group` gives another one.
+pub effect Group {
+  fn name() -> String
+}
+
+handler InGroup(name: String): Group {
+  init(name: String) { Self(name:) }
+
+  fn name() { self.name }
 }
 
 ## The queue has one value, the list of all lines: a queue with a line in each place could be full, and
 ## a failure would be lost. Taking the list and putting it back does not suspend.
-handler Recording: Checks {
+handler Recording(shown: Bool): Checks {
+  init(shown: Bool) { Self(shown:) }
+
   fn record(line) {
     queue <- Queue[List[Line]]
     _ = queue.try_offer(queue.poll().or([]).append([line]))
   }
+
+  fn ended(group) {
+    queue <- Queue[List[Line]]
+    lines = queue.poll().or([])
+    _ = queue.try_offer(lines)
+    lines.filter(|line| line.group == group)
+  }
+
+  fn shown() { self.shown }
 }
 
 ## Runs `work`, and keeps its failure for the end, so that what comes after it runs too. It passes if
@@ -64,17 +97,98 @@ handler Recording: Checks {
 ##
 ## `work` gets what another check gave with `passed`, and is skipped there if that one did not pass.
 pub fn check[A, E, R](name: String, work: fn() -> A fails NotPassed | E uses { R }) -> Check[A]
-  uses { Checks, R } {
+  uses { Async, Checks, Clock, Group, Progress, R } {
   checks <- Checks
+  in_group <- Group
+  clock <- Clock
+  start = clock.now()
+  group = in_group.name()
   ended = Exit.attempt(|| {
-    (|| (Passed, Some(work())))() escape { NotPassed(name: needs) -> (Skipped(needs:), None) }
+    working_check(group, name, || {
+      (|| (Passed, Some(work())))() escape { NotPassed(name: needs) -> (Skipped(needs:), None) }
+    })
   })
   (outcome, value) = ended match {
     Success(ended) -> ended
     Failure(cause) -> (Failed(why: Cause.to_string(cause)), None)
   }
-  checks.record(Line(name:, outcome:))
-  Check(name:, value:)
+  line = Line(group:, name:, outcome:)
+  checks.record(line)
+  if group == "" && checks.shown() { show_lines(name, [line], start) }
+  Check(name: full_name(line), value:)
+}
+
+## Runs `body`, whose checks are those of `name`, such as a project. They are one line when all of them have
+## ended, which tells how many passed, or which did not. A failure outside of a check is kept as in `checks`.
+pub fn group[A, E, R](
+  name: String,
+  body: fn() -> A fails E uses { Async, Checks, Clock, Group, Progress, R },
+) -> () uses { Async, Checks, Clock, Progress, R } {
+  checks <- Checks
+  clock <- Clock
+  start = clock.now()
+  Exit.attempt(|| with InGroup(name:) { body() }) match {
+    Success(_)     -> ()
+    Failure(cause) -> checks.record(outside(name, Cause.to_string(cause)))
+  }
+  if checks.shown() { show_lines(name, checks.ended(name), start) }
+}
+
+fn outside(group: String, why: String) -> Line {
+  Line(group:, name: "outside of the checks", outcome: Failed(why:))
+}
+
+fn full_name(line: Line) -> String {
+  if line.group == "" { line.name } else { "#{line.group}: #{line.name}" }
+}
+
+## Shows how `lines` ended, as one line for `name`.
+fn show_lines(name: String, lines: List[Line], start: Instant) -> () uses { Clock, Progress } {
+  progress <- Progress
+  failed = lines.filter(|line| is_failed(line.outcome))
+  skipped = lines.filter(|line| is_skipped(line.outcome)).length()
+  alone = lines.all(|line| line.group == "")
+  mark = if failed != [] {
+    Broken
+  } else if skipped > 0 {
+    Progress.Skipped
+  } else {
+    Done
+  }
+  words = if alone {
+    lines.filter_map(|line| {
+      line.outcome match {
+        Skipped(needs:) -> Some("needs #{needs}")
+        _               -> None
+      }
+    })
+  } else {
+    passed = lines.length() - failed.length() - skipped
+    names = failed.map(|line| line.name).join(", ")
+    List.flatten(
+      [
+        if names == "" { [] } else { ["failed: #{names}"] },
+        if skipped == 0 { [] } else { ["#{skipped} skipped"] },
+        if passed == 0 { [] } else { ["#{passed} passed"] },
+      ],
+    )
+  }
+  about = [words.join("; "), taken(start)].filter(|text| text != "").join("  ")
+  if lines != [] { progress.result(mark, name, about) }
+}
+
+fn is_failed(outcome: Outcome) -> Bool {
+  outcome match {
+    Failed(_) -> True
+    _         -> False
+  }
+}
+
+fn is_skipped(outcome: Outcome) -> Bool {
+  outcome match {
+    Skipped(_) -> True
+    _          -> False
+  }
 }
 
 ## What `check` gave. Call it before the work that needs it: what is done before stays done when the
@@ -95,71 +209,69 @@ pub fn proof[A](check: Check[A]) -> Proof fails NotPassed {
   Proof(name: check.name)
 }
 
-## Runs `body`, and prints how each `check` in it ended. The exit code tells whether all passed. It is a
+## Runs `body`, and prints what went wrong in its checks. The exit code tells whether all passed. It is a
 ## failure if there was no check, or if `body` failed outside of one.
 ##
 ## A plan prints only what did not pass, such as an error of the compiler, and has the same exit code.
-pub fn checks[A, E, R](body: fn() -> A fails E uses { Checks, R }) -> ExitCode
-  uses { Async, Ink, Progress, Runner, Stdout, R } {
+pub fn checks[A, E, R](
+  body: fn() -> A fails E uses { Async, Checks, Clock, Group, Progress, R },
+) -> ExitCode uses { Async, Clock, Ink, Progress, Runner, Stdout, R } {
   runner <- Runner
   progress <- Progress
+  clock <- Clock
   out <- Stdout
-  lines = with Queue[List[Line]](capacity: 1), Recording {
-    outside = Exit.attempt(body) match {
-      Success(_) -> []
-      Failure(cause) -> {
-        [Line(name: "outside of the checks", outcome: Failed(why: Cause.to_string(cause)))]
-      }
+  planning = runner.planning()
+  start = clock.now()
+  progress.checking(True)
+  lines = with Queue[List[Line]](capacity: 1), Recording(shown: !planning), InGroup(name: "") {
+    failure = Exit.attempt(body) match {
+      Success(_)     -> []
+      Failure(cause) -> [outside("", Cause.to_string(cause))]
     }
     queue <- Queue[List[Line]]
-    queue.poll().or([]).append(outside)
+    queue.poll().or([]).append(failure)
   }
+  progress.checking(False)
   all_passed = lines != [] && lines.all(|line| line.outcome == Passed)
   progress.clear()
-  if !(all_passed && runner.planning()) { out.print(render(lines, runner.planning())) }
+  if !(all_passed && planning) { out.print(render(lines, planning, taken(start))) }
   if all_passed { EXIT_SUCCESS } else { EXIT_FAILURE }
 }
 
-## What went wrong in full, and then a line for each check, so that the end of a long log tells which
-## ones to look for.
-fn render(lines: List[Line], planning: Bool) -> String uses { Ink } {
+## What went wrong in full, then a line for each check that did not pass, so that the end of a long text
+## tells which ones to look for, and the verdict. Those that passed are only counted.
+fn render(lines: List[Line], planning: Bool, time: String) -> String uses { Ink } {
   details = lines.filter_map(|line| {
     line.outcome match {
-      Failed(why:) -> Some("#{bold("---- #{line.name} ----")}\n#{why.trim()}\n\n")
+      Failed(why:) -> Some("#{bold("---- #{full_name(line)} ----")}\n#{why.trim()}\n\n")
       _            -> None
     }
   })
-  # A plan does not run the programs, so nothing can be said to have passed.
-  shown = if planning { lines.filter(|line| line.outcome != Passed) } else { lines }
-  rows = shown.map(|line| {
+  rows = lines.filter_map(|line| {
+    name = full_name(line)
     line.outcome match {
-      Passed    -> "#{green("ok")}       #{line.name}\n"
-      Failed(_) -> "#{red("FAILED")}   #{bold(line.name)}\n"
-      Skipped(needs:) -> {
-        "#{yellow("skipped")}  #{line.name}  #{dim("needs #{needs}")}\n"
-      }
+      Passed          -> None
+      Failed(_)       -> Some("#{red("FAILED")}   #{bold(name)}\n")
+      Skipped(needs:) -> Some("#{yellow("skipped")}  #{name}  #{dim("needs #{needs}")}\n")
     }
   })
   count = |choose: fn(Outcome) -> Bool| lines.filter(|line| choose(line.outcome)).length()
-  failed = count(
-    |outcome| outcome match {
-      Failed(_) -> True
-      _         -> False
-    },
-  )
-  skipped = count(
-    |outcome| outcome match {
-      Skipped(_) -> True
-      _          -> False
-    },
-  )
+  failed = count(is_failed)
+  skipped = count(is_skipped)
+  passed = lines.length() - failed - skipped
+  # A plan does not run the programs, so nothing can be said to have passed.
   numbers = if lines == [] {
     "there are none"
   } else if planning {
     "#{failed} failed; #{skipped} skipped"
+  } else if failed + skipped == 0 {
+    "#{passed} passed in #{time}"
   } else {
-    "#{count(|outcome| outcome == Passed)} passed; #{failed} failed; #{skipped} skipped"
+    "#{passed} passed; #{failed} failed; #{skipped} skipped in #{time}"
   }
   verdict = if lines != [] && failed + skipped == 0 { green("ok") } else { red("FAILED") }
-  "#{details.join("")}#{rows.join("")}\nchecks: #{bold(verdict)}. #{numbers}\n"
+  gap = if rows == [] { "" } else { "\n" }
+  # The lines of the checks are above, on standard error.
+  above = if details == [] { "" } else { "\n" }
+  "#{above}#{details.join("")}#{rows.join("")}#{gap}checks: #{bold(verdict)}. #{numbers}\n"
 }

@@ -27,7 +27,7 @@ import Core.Options
 import Core.Options.{Options}
 import Core.Plan
 import Core.Plan.{Create, Keep, Node, Replace, Source, Start}
-import Core.Progress.{Broken, Done, Kept, Progress, Started, file_name, working}
+import Core.Progress.{Broken, Done, Kept, Progress, Ran, file_name, place, taken, working}
 import Core.Tool
 import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
@@ -232,8 +232,19 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
     } else {
       progress <- Progress
-      progress.step(Started, what, "", step, "")
-      resume(working(what, "", step, || Tool.output(step, request)))
+      clock <- Clock
+      ws <- Workspace
+      name = place(ws.locate(program))
+      from = if what.starts_with(file_name(name)) { "" } else { name }
+      start = clock.now()
+      output = working(what, from, step, || Tool.output(step, request)) escape {
+        StepFailed(step:, message:) -> {
+          progress.step(Broken, what, from, step, "")
+          fail StepFailed(step:, message:)
+        }
+      }
+      progress.step(Ran, what, from, step, taken(start))
+      resume(output)
     }
   }
 
@@ -252,7 +263,7 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
     } else {
       progress <- Progress
       remember(step, out, key)
-      progress.step(Done, file_name(out), file_name(source), step, about)
+      progress.step(Done, file_name(out), place(source), step, about)
     }
     resume(())
   }
@@ -265,7 +276,7 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       plan(Node(id:, from: [source], mark: Plan.Done, name: what, step:, about:, details: []))
     } else {
       progress <- Progress
-      progress.step(Done, what, file_name(source), step, about)
+      progress.step(Done, what, place(source), step, about)
     }
     resume(())
   }
@@ -501,7 +512,7 @@ fn collected(nodes: List[Node]) -> List[Node] uses { Queue[Node] } {
 
 ## The names of the files at `paths`.
 fn names(paths: List[String]) -> String {
-  paths.map(file_name).join(", ")
+  paths.map(place).join(", ")
 }
 
 fn words(request: Request) -> String {

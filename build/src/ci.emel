@@ -1,7 +1,7 @@
 # Errors, formatting and tests of every Pome here. All of them run, also after one has failed.
 
 import Cidery.Emela.{Js, Native, Target, emela_check, emela_format_check, emela_project, emela_test}
-import Cidery.Core.Checks.{check, checks, passed}
+import Cidery.Core.Checks.{check, checks, group, passed}
 import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{require_success}
 
@@ -23,15 +23,17 @@ fn main() {
   with Local {
     checks(|| {
       POMES.each(|(path, targets)| {
-        check("#{path}: format", || emela_project(path) |> emela_format_check)
-        pome = check("#{path}: errors", || {
-          pome = emela_project(path)
-          emela_check(pome)
-          pome
-        })
-        targets.each(|target| {
-          _ = check("#{path}: tests on #{target}", || {
-            passed(pome) |> emela_test(target) |> require_success
+        group(path, || {
+          check("format", || emela_project(path) |> emela_format_check)
+          pome = check("errors", || {
+            pome = emela_project(path)
+            emela_check(pome)
+            pome
+          })
+          targets.each(|target| {
+            _ = check("tests on #{target}", || {
+              passed(pome) |> emela_test(target) |> require_success
+            })
           })
         })
       })

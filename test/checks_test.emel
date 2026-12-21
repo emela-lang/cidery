@@ -1,18 +1,25 @@
-import Core.Command.{Output}
-import Std.FileSystem.{FileSystem}
-import Std.Process.{EXIT_SUCCESS}
+import Std.Clock.{Clock, TestClock}
+import Std.Env.{Env}
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
+import Std.Instant
+import Std.Process.{EXIT_SUCCESS, StderrText, StdoutText, TestStderr, TestStdout}
+import Std.Queue.{Queue}
+import Std.State
 import Std.Task
 
-import Blush.{Ink}
+import Blush.{Ink, Plain}
 
 import Core.Artifacts.{Executable}
-import Core.Checks.{Checks, NotPassed, check, checks, passed}
+import Core.Checks.{Checks, Group, NotPassed, check, checks, group, passed}
 import Core.Exec.{exec}
-import Core.Progress.{Progress}
+import Core.Progress.{Board, Done, Progress, ProgressToStderr}
 import Core.Report.{require_success}
-import Core.Runner.{Runner}
-import Core.Testing.{Seen, exited, observe}
-import Core.Workspace.{StepFailed, Workspace}
+import Core.Command.{Command, Output}
+import Core.Plan.{Node}
+import Core.Runner.{OutputsOnDisk, RunOrPlan, Runner}
+import Core.Terminal.{Terminal}
+import Core.Testing.{Arguments, Installed, Seen, exited, observe}
+import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
 import Emela.{Js, emela_project, emela_test}
 
 fn run(
@@ -21,7 +28,9 @@ fn run(
   body: fn() -> () fails NotPassed | StepFailed uses {
     Async,
     Checks,
+    Clock,
     FileSystem,
+    Group,
     Ink,
     Progress,
     Runner,
@@ -57,17 +66,16 @@ fn all_checks_run_after_one_has_failed() {
   assert seen.result == "failure"
   assert seen.printed
     == """
+
       ---- site ----
       error: tool: it is
       broken
 
-      ok       types
       FAILED   site
-      ok       tests
       skipped  deploy  needs site
       skipped  smoke  needs deploy
 
-      checks: FAILED. 2 passed; 1 failed; 2 skipped
+      checks: FAILED. 2 passed; 1 failed; 2 skipped in 0.0s
 
       """
 }
@@ -80,8 +88,7 @@ fn checks_that_pass_give_their_value_on() {
     _ = check("c", || assert (passed(a), passed(b)) == (1, "x"))
   })
   assert seen.result == "success"
-  assert seen.printed
-    == "ok       a\nok       b\nok       c\n\nchecks: ok. 3 passed; 0 failed; 0 skipped\n"
+  assert seen.printed == "checks: ok. 3 passed in 0.0s\n"
 }
 
 @test
@@ -103,7 +110,7 @@ fn a_check_needs_each_of_the_others() {
 fn checks_at_the_same_time_do_not_stop_each_other() {
   seen = run([], [], || { _ = Task.both(|| check("a", bad), || check("b", good)) })
   assert seen.result == "failure"
-  assert seen.printed.contains("ok       b\n")
+  assert seen.printed.contains("1 passed; 1 failed")
 }
 
 @test
@@ -113,7 +120,7 @@ fn a_defect_is_a_failure_of_its_check() {
     _ = check("b", good)
   })
   assert seen.result == "failure"
-  assert seen.printed.contains("oh") && seen.printed.contains("ok       b\n")
+  assert seen.printed.contains("oh") && seen.printed.contains("1 passed; 1 failed")
 }
 
 @test
@@ -129,7 +136,7 @@ fn a_failure_outside_of_a_check_keeps_the_others() {
     _ = bad()
   })
   assert seen.result == "failure"
-  assert seen.printed.contains("ok       a\nFAILED   outside of the checks\n")
+  assert seen.printed.contains("FAILED   outside of the checks\n\nchecks: FAILED. 1 passed")
 }
 
 @test
@@ -205,6 +212,7 @@ fn a_plan_fails_with_what_it_finds() {
   assert seen.result == "failure"
   assert seen.printed
     == """
+
       ---- b ----
       error: tool: it is
       broken
@@ -215,4 +223,121 @@ fn a_plan_fails_with_what_it_finds() {
       checks: FAILED. 1 failed; 1 skipped
 
       """
+}
+
+@test
+fn a_check_in_a_group_has_the_name_of_both() {
+  seen = run([], [], || {
+    group("app", || {
+      types = check("types", bad)
+      check("tests", || passed(types))
+    })
+    group("lib", || check("types", good))
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("---- app: types ----\n")
+  assert seen.printed.contains("skipped  app: tests  needs app: types\n")
+  assert seen.printed.contains("1 passed; 1 failed; 1 skipped")
+}
+
+@test
+fn a_failure_in_a_group_leaves_the_other_groups() {
+  seen = run([], [], || {
+    group("app", || bad())
+    group("lib", || check("types", good))
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("FAILED   app: outside of the checks\n")
+  assert seen.printed.contains("1 passed; 1 failed")
+}
+
+handler Screen(on: Bool): Terminal {
+  init(on: Bool) { Self(on:) }
+
+  fn stdout() { self.on }
+
+  fn stderr() { self.on }
+}
+
+handler NoColor: Env {
+  fn get(name) { if name == "NO_COLOR" { Some("1") } else { None } }
+}
+
+## What `body` writes to standard error, on a terminal or not.
+fn log(
+  terminal: Bool,
+  args: List[String],
+  body: fn() -> () fails StepFailed uses { Async, Checks, Clock, Group, Progress },
+) -> String uses { Async } {
+  ((_, text), _) = State.run(Instant.from_unix_milliseconds(0), || {
+    State.run(StderrText(text: ""), || {
+      State.run(StdoutText(text: ""), || {
+        State.run(TestFiles(files: [], directories: ["."]), || {
+          with (
+            TestFileSystem,
+            TestStderr,
+            TestStdout,
+            TestClock,
+            Plain,
+            Screen(on: terminal),
+            NoColor,
+            Arguments(list: args),
+            NoPrograms,
+            Installed(build: "1"),
+            LocalWorkspace(root: "o"),
+            Queue[Node](capacity: 10),
+            Queue[Board](capacity: 1),
+            ProgressToStderr,
+            RunOrPlan,
+            OutputsOnDisk,
+          ) { _ = checks(body) }
+        })
+      })
+    })
+  })
+  text.text
+}
+
+handler NoPrograms: Command {
+  suspend fn run(_request, _resume) { panic("no program is started") }
+}
+
+fn sleep(ms: Int) -> () uses { Async, Clock } {
+  clock <- Clock
+  clock.sleep(ms)
+}
+
+fn two_groups() -> () uses { Async, Checks, Clock, Group, Progress } {
+  group("app", || {
+    progress <- Progress
+    check("format", || progress.step(Done, "formatted", "app", "emela", ""))
+    check("tests", || sleep(61500))
+  })
+  group("lib", || {
+    types = check("types", bad)
+    check("format", good)
+    check("tests", || passed(types))
+  })
+  _ = check("alone", good)
+}
+
+@test
+fn a_group_is_one_line_and_its_steps_are_none() {
+  lines = [
+    "✓ app                     2 passed  1m 1s",
+    "✗ lib                     failed: types; 1 skipped; 1 passed  0.0s",
+    "✓ alone                   0.0s",
+    "",
+  ]
+  assert log(False, [], two_groups) == lines.join("\n")
+  assert log(False, ["plan"], two_groups) == ""
+}
+
+@test
+fn the_check_that_runs_is_shown_with_its_group() {
+  text = log(True, [], || {
+    group("app", || check("tests", || sleep(300)))
+  })
+  assert text.contains("⠹ app                     tests  0.1s")
+  assert text.contains("✓ app                     1 passed  0.3s\n")
 }
