@@ -5,6 +5,7 @@
 import Std.Process.{Process}
 import Std.Queue.{Queue}
 
+import Core.Command.{SystemCommand}
 import Core.Machine.{SystemMachine}
 import Core.Plan.{Node}
 import Core.Progress.{Board, ProgressToStderr}
@@ -15,6 +16,7 @@ import Core.Workspace.{LocalWorkspace}
 ## Runs the pipeline here, or plans it, and keeps what the steps make in `.cidery`.
 pub layer Local {
   Process
+  SystemCommand
   SystemMachine
   SystemTerminal
   StdoutInk

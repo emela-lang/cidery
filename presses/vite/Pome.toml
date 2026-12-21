@@ -3,6 +3,7 @@ name = "github.com/emela-lang/cidery/presses/vite"
 version = "0.1.0"
 module = "CideryVite"
 emela = "0.29.2"
+license = "MIT"
 targets = ["js", "native"]
 
 [dependencies]

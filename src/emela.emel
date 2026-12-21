@@ -1,27 +1,32 @@
-# The compiler of Emela, for Cidery: the steps that compile to JS, C or WASM.
+# The compiler of Emela, for Cidery: the steps that check, compile and test.
 #
-# The compiler answers with JSON (`emela compiler`), and starts no other program: the C compiler is
-# the step `cc`, and running a program is a step too.
+# They run the commands that every release of Emela has (`emela check`, `build`, `test` and `fmt`), and
+# read only what these commands promise: the exit code, and the names of the files that they write.
 
 import Std.Bytes
-import Std.Command
-import Std.Dynamic.{Decode, DecodeError}
+import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
-import Std.Json.{SyntaxError}
 import Std.Path
 
-import CCompile.{CUnit}
+import Core.Artifacts.{Artifact, Executable, JsModule, WasmComponent}
+import Core.Command
+import Core.Command.{Output, Request}
 import Core.Generated.{Generated}
-import Core.Artifacts.{Artifact, JsModule, WasmComponent}
+import Core.Machine.{Machine}
+import Core.Options.{NO_OPTIONS, Options, Variable}
 import Core.Progress.{Broken, Progress, file_name}
 import Core.Runner.{Runner}
 import Core.Tool
+import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
+
+import CCompile.{VARIABLES}
+import Emela.Sources
 
 # ---- Where a pipeline starts ----
 
-## `program` is the name of `emela` on PATH or its path. `args` are added when it compiles: `--no-opt`, or
-## `--filter=text` for the tests whose name contains the text.
+## `program` is the name of `emela` on PATH or its path. `args` are added to `emela build` and `emela
+## test`: `--experimental-<name>`, or for the tests a text that their names have to contain.
 pub type EmelaOptions(program: String, args: List[String])
 
 pub const EMELA_OPTIONS: EmelaOptions = EmelaOptions(program: "emela", args: [])
@@ -68,59 +73,107 @@ pub fn emela_project_with(path: String, options: EmelaOptions) -> EmelaProject
 # ---- Steps ----
 
 ## Looks for errors in `project` and in its tests.
-pub fn emela_check(project: EmelaProject) -> Checked
+pub fn emela_check(project: EmelaProject) -> ()
   fails CompileFailed | StepFailed
   uses { Progress, Runner, Workspace } {
-  ws <- Workspace
   runner <- Runner
-  answer = ask(project, ["check", ws.locate(project.file)])
-  runner.did("emela", project.file, "no errors", None, files(answer))
-  Checked(sources: answer.sources.map(|path| ws.file(path)), warnings: answer.diagnostics)
+  look(project)
+  runner.did("emela", project.file, "no errors", None, "")
 }
 
 ## Compiles `project` to ES modules. The result is the entry module.
 pub fn emela_js(project: EmelaProject) -> JsModule
   fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  js_module(emit(project, "js", "--require-main"))
-}
-
-## Compiles `project` to C, for the step `cc`.
-pub fn emela_c(project: EmelaProject) -> CUnit
-  fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  unit(emit(project, "native", "--require-main"))
+  uses { FileSystem, Machine, Progress, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  dir = compile(project, "js")
+  names = written(dir)
+  file = ws.made(
+    Path.join(dir, "main.mjs"),
+    if names.any(is_host_file) {
+      None
+    } else {
+      digest(dir, names)
+    },
+  )
+  runner.compiled("emela", project.file, file, "js")
+  JsModule(file:, needs: packages(dir, names))
 }
 
 ## Compiles `project` to a component of WASI 0.3.
 pub fn emela_wasm(project: EmelaProject) -> WasmComponent
   fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  component(emit(project, "wasm", "--require-main"))
+  uses { FileSystem, Machine, Progress, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  dir = compile(project, "wasm")
+  file = ws.made(Path.join(dir, "main.wasm"), digest(dir, ["main.wasm"]))
+  runner.compiled("emela", project.file, file, "wasm")
+  WasmComponent(file:)
 }
 
-## `emela_js` for the tests of `project`.
-pub fn emela_js_tests(project: EmelaProject) -> Tests[JsModule]
+## Compiles `project` to an executable for this machine, with the C compiler that `emela` takes. It does
+## not run when no source of the project has changed.
+pub fn emela_native(project: EmelaProject) -> Executable
   fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  output = emit(project, "js", "--tests")
-  Tests(program: js_module(output), plan: plan(output))
+  uses { Env, FileSystem, Machine, Progress, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  env <- Env
+  EmelaProject(file: source, options:) = project
+  path = ws.locate(source)
+  # Before the compiler looks at them: a file that changes meanwhile is then seen the next time.
+  id = Sources.of(path).and_then(Sources.digest)
+  require_main(path)
+  # The errors as such, and the warnings, which `make` does not show.
+  look(project)
+  args = ["build", path, "--target", "native", ..options.args]
+  dir = ws.output("emela", [options.program, ..args])
+  known = Options(
+    args: options.args,
+    reads: VARIABLES.append([Variable(name: "EMELA_CC"), Variable(name: "EMELA_CC_ARGS")]),
+    starts: [env.get("EMELA_CC").or("cc")],
+    # The sources of std, from a directory.
+    unknown: env.get("EMELA_LIB_DIR").or("") != "",
+    must_write: True,
+    ..NO_OPTIONS,
+  )
+  request = Command.new(options.program, args.append(["--out-dir", dir]))
+  out = Path.join(dir, "main")
+  Executable(file: runner.make("emela", request, [ws.made(path, id)], known, out))
 }
 
-## `emela_c` for the tests of `project`.
-pub fn emela_c_tests(project: EmelaProject) -> Tests[CUnit]
-  fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  output = emit(project, "native", "--tests")
-  Tests(program: unit(output), plan: plan(output))
+## Where the tests of a project run: on Node.js, as an executable, or on Wasmtime.
+pub enum Target { Js, Native, Wasm }
+  derive Eq
+
+## The name that `emela` has for it.
+impl Target: Show {
+  fn show(target) {
+    target match {
+      Js     -> "js"
+      Native -> "native"
+      Wasm   -> "wasm"
+    }
+  }
 }
 
-## `emela_wasm` for the tests of `project`.
-pub fn emela_wasm_tests(project: EmelaProject) -> Tests[WasmComponent]
-  fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  output = emit(project, "wasm", "--tests")
-  Tests(program: component(output), plan: plan(output))
+## Runs the tests of `project` on `target`, and gives what `emela test` wrote. Tests that did not pass
+## are not a failure of the step: the exit code is in the Output. Follow it with `show`, or in a `check`
+## with `require_success`.
+pub fn emela_test(project: EmelaProject, target: Target) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  EmelaProject(file: source, options:) = project
+  args = List.flatten(
+    [["test", ws.locate(source)], options.args, ["--target", "#{target}", "--reporter", "plain"]],
+  )
+  dir = ws.output("emela", [options.program, ..args])
+  request = Command.new(options.program, args.append(["--out-dir", dir]))
+  runner.run("emela", request, source, "tests on #{target}")
 }
 
 ## Looks whether `project` is formatted. Fails with the names of the files that are not.
@@ -170,47 +223,115 @@ pub fn emela_format_with(generated: Generated, options: EmelaOptions) -> Generat
 
 # ---- What goes in and out ----
 
-## A program that runs tests, and what is needed to read what it writes (TestReport.read_tests).
-pub type Tests[A](program: A, plan: TestPlan)
-
-## `names` are the tests that the program runs, in order. It writes the result of each as a line of
-## `event_prefix` and JSON.
-pub type TestPlan(names: List[String], filtered_out: Int, event_prefix: String)
-  derive Eq, Show, Decode
-
-## A program without errors. `sources` are the `.emel` files that were read, without those that
-## come with the compiler. `warnings` are what the compiler has to say about it.
-pub type Checked(sources: List[File], warnings: List[Diagnostic])
-
-pub enum Severity { Error, Warning }
-  derive Eq, Show
-
-## A position in a file, from 1. `column` counts UTF-8 bytes.
-pub type Position(line: Int, column: Int) derive Eq, Show, Decode
-
-## `start` and `end` are None when the location is a whole file or directory.
-pub type Location(path: String, start: Option[Position], end: Option[Position])
-  derive Eq, Show, Decode
-
-pub type Diagnostic(
-  severity: Severity,
-  code: Option[String],
-  message: String,
-  location: Option[Location],
-  notes: List[String],
-)
-  derive Eq, Show, Decode
-
-## The program has errors. `rendered` is what `emela build` shows for them, and for the warnings.
-pub error CompileFailed(diagnostics: List[Diagnostic], rendered: String)
+## The program has errors. `rendered` is what `emela` shows for them, and for the warnings.
+pub error CompileFailed(rendered: String)
 
 ## What a pipeline that does not handle the error ends with.
 impl CompileFailed: Show {
   fn show(failure) {
-    CompileFailed(rendered:, ..) = failure
+    CompileFailed(rendered:) = failure
     "the program does not compile\n\n#{rendered}"
   }
 }
+
+## Runs `emela check`, and reports the warnings.
+fn look(project: EmelaProject) -> ()
+  fails CompileFailed | StepFailed
+  uses { Progress, Runner, Workspace } {
+  ws <- Workspace
+  EmelaProject(file: source, options:) = project
+  # It takes no other option of `emela build`.
+  features = options.args.filter(|arg| arg.starts_with("--experimental-"))
+  ask(source, Command.new(options.program, ["check", ws.locate(source), ..features]))
+}
+
+## Compiles into a directory of the workspace, and gives its path.
+fn compile(project: EmelaProject, target: String) -> String
+  fails CompileFailed | StepFailed
+  uses { FileSystem, Progress, Runner, Workspace } {
+  ws <- Workspace
+  EmelaProject(file: source, options:) = project
+  require_main(ws.locate(source))
+  args = ["build", ws.locate(source), "--target", target, ..options.args]
+  dir = ws.output("emela", [options.program, ..args])
+  ask(source, Command.new(options.program, args.append(["--out-dir", dir])))
+  dir
+}
+
+## `emela build` writes nothing for a library, and an older program may still be there.
+fn require_main(path: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  if !path.ends_with(".emel") && !fs.exists(Path.join(path, "src/main.emel")) {
+    fail StepFailed(
+      step: "emela",
+      message: "`#{path}` is a library: it has no src/main.emel to compile",
+    )
+  }
+}
+
+## Runs a command that has nothing to say about a program without errors but warnings.
+fn ask(source: File, request: Request) -> ()
+  fails CompileFailed | StepFailed
+  uses { Progress, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  progress <- Progress
+  output = runner.ask("emela", request, Some(source))
+  rendered = output.stderr |> Bytes.decode_utf8 |> Option.or("")
+  if !Command.success(output) {
+    progress.step(Broken, file_name(ws.locate(source)), "", "emela", "does not compile")
+    fail CompileFailed(rendered:)
+  }
+  if rendered != "" { progress.warnings(rendered) }
+}
+
+# ---- The output of `emela build --target js` ----
+
+## The names of the files that the compiler wrote in `dir`. Runner and `with_module` add others.
+fn written(dir: String) -> List[String] uses { FileSystem } {
+  Workspace.files_under(dir).filter(|name| {
+    !name.ends_with(".key") && !name.starts_with("node_modules/")
+  })
+}
+
+## A JS file of the program, or of a Pome that it uses. It may import any other file.
+fn is_host_file(name: String) -> Bool {
+  ["emela_project/", "emela_pomes/", "emela_tests/"].any(|dir| name.starts_with(dir))
+}
+
+## Tells what is in the files `names` of `dir`. None if one cannot be read.
+fn digest(dir: String, names: List[String]) -> Option[String] uses { Machine } {
+  machine <- Machine
+  known = names.filter_map(|name| {
+    machine.sha256(Path.join(dir, name)).map(|sha256| [name, sha256])
+  })
+  if known != [] && known.length() == names.length() {
+    Some(Workspace.digest(List.flatten(known)))
+  } else {
+    None
+  }
+}
+
+## The packages that the modules `names` of `dir` import: what has to be found outside of them.
+fn packages(dir: String, names: List[String]) -> List[String]
+  fails StepFailed
+  uses { FileSystem } {
+  modules = names.filter(|name| name.ends_with(".mjs"))
+  modules.flat_map(|name| imports(read_text(Path.join(dir, name)))).sort().fold(
+    [],
+    |found, name| if found.any(|other| other == name) { found } else { found.append([name]) },
+  )
+}
+
+## The packages in the lines `import ... from "name"` of a module. The modules of the host (`node:`)
+## are not among them.
+fn imports(text: String) -> List[String] {
+  text.split("\n").filter(|line| line.starts_with("import ")).filter_map(|line| {
+    line.split("\"").get(1)
+  }).filter(|from| !["./", "../", "node:"].any(|start| from.starts_with(start)))
+}
+
+# ---- Files ----
 
 ## Through the standard streams: as files, only those of a project are formatted.
 fn formatted(program: String, text: String) -> String fails StepFailed uses { Runner } {
@@ -238,142 +359,8 @@ fn write_text(path: String, text: String) -> () fails StepFailed uses { FileSyst
   }
 }
 
-# ---- The answer of `emela compiler` ----
-
-## The version of the answers that this file reads.
-const API: Int = 2
-
-type Version(api: Int) derive Decode
-
-type Answer(
-  ok: Bool,
-  diagnostics: List[Diagnostic],
-  rendered: String,
-  sources: List[String],
-  output: Option[Output],
-)
-  derive Decode
-
-## `digest` is None for a program with host files, which may read any file. `packages` are the ones
-## that the program imports.
-type Output(
-  dir: String,
-  entry: String,
-  digest: Option[String],
-  packages: List[String],
-  cc: Option[Cc],
-  tests: Option[TestPlan],
-)
-  derive Decode
-
-type Cc(flags: List[String], sources: List[String], libs: List[String], executable: String)
-  derive Decode
-
-impl Severity: Decode {
-  fn from_dynamic(d) {
-    Decode.from_dynamic(d) match {
-      "error"   -> Severity.Error
-      "warning" -> Severity.Warning
-      _         -> fail DecodeError(expected: "a severity", actual: d, path: [])
-    }
-  }
-}
-
-## Compiles into a directory of the workspace.
-fn emit(project: EmelaProject, target: String, flag: String) -> Output
-  fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  ws <- Workspace
-  EmelaProject(file: source, options:) = project
-  args = [ws.locate(source), "--target", target, flag, ..options.args]
-  dir = ws.output("emela", [options.program, ..args])
-  answer = ask(project, ["emit", ..args.append(["--out-dir", dir])])
-  answer.output match {
-    Some(output) -> {
-      runner <- Runner
-      runner.compiled("emela", source, main_file(output), "#{target}, #{files(answer)}")
-      output
-    }
-    None -> fail unreadable("it has no output")
-  }
-}
-
-## The file that the target starts with.
-fn main_file(output: Output) -> File uses { Workspace } {
-  ws <- Workspace
-  ws.made(Path.join(output.dir, output.entry), output.digest)
-}
-
-fn js_module(output: Output) -> JsModule uses { Workspace } {
-  JsModule(file: output.main_file(), needs: output.packages)
-}
-
-fn component(output: Output) -> WasmComponent uses { Workspace } {
-  WasmComponent(file: output.main_file())
-}
-
-fn unit(output: Output) -> CUnit fails StepFailed uses { Workspace } {
-  ws <- Workspace
-  output.cc match {
-    Some(Cc(flags:, sources:, libs:, executable:)) -> {
-      CUnit(dir: ws.made(output.dir, output.digest), flags:, sources:, libs:, executable:)
-    }
-    None -> fail unreadable("it has no command line for C")
-  }
-}
-
-fn files(answer: Answer) -> String {
-  count = answer.sources.length()
-  if count == 1 { "from 1 file" } else { "from #{count} files" }
-}
-
-fn plan(output: Output) -> TestPlan fails StepFailed {
-  output.tests match {
-    Some(plan) -> plan
-    None       -> fail unreadable("it has no tests")
-  }
-}
-
-## The answer to a request, when the program has no errors. Reports the warnings.
-fn ask(project: EmelaProject, args: List[String]) -> Answer
-  fails CompileFailed | StepFailed
-  uses { Progress, Runner, Workspace } {
-  runner <- Runner
-  progress <- Progress
-  EmelaProject(file: source, options:) = project
-  request = Command.new(options.program, ["compiler", ..args])
-  output = runner.ask("emela", request, Some(source))
-  text = output.stdout |> Bytes.decode_utf8 |> Option.or("")
-  if String.trim(text) == "" {
-    # A compiler without `emela compiler`, or one that crashed.
-    errors = output.stderr |> Bytes.decode_utf8 |> Option.or("") |> String.trim
-    fail StepFailed(step: "emela", message: errors)
-  }
-  answer = read(text)
-  if !answer.ok {
-    ws <- Workspace
-    progress.step(Broken, file_name(ws.locate(source)), "", "emela", "does not compile")
-    fail CompileFailed(diagnostics: answer.diagnostics, rendered: answer.rendered)
-  }
-  progress.warnings(answer.rendered)
-  answer
-}
-
-fn read(text: String) -> Answer fails StepFailed {
-  (|| {
-    json = Json.parse(text)
-    version: Version = Decode.from_dynamic(json)
-    if version.api != API {
-      fail unreadable("its version is #{version.api}, and this reads #{API}")
-    }
-    answer: Answer = Decode.from_dynamic(json)
-    answer
-  })() escape {
-    SyntaxError(message:, offset:) -> fail unreadable("#{message} at #{offset}")
-    DecodeError(expected:, ..)     -> fail unreadable("expected #{expected}")
-  }
-}
-
-fn unreadable(why: String) -> StepFailed {
-  StepFailed(step: "emela", message: "cannot read the answer of `emela compiler`: #{why}")
+@test
+fn packages_are_what_is_imported_by_name() {
+  text = "// x\nimport { a } from \"./a.mjs\";\nimport { f as $ext0 } from \"greet\";\nimport * as fs from \"node:fs\";\n"
+  assert imports(text) == ["greet"]
 }

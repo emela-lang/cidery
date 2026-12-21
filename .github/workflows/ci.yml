@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Errors, formatting and tests of every Pome, by the pipeline of Cidery itself.
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emela-lang/setup-emela@v1
+        with:
+          version: 0.29.2
+      # The tests on js run on Node, and those on native are compiled with the `cc` of the runner.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: emela run build/src/ci.emel

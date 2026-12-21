@@ -1,0 +1,159 @@
+# The files that `emela build` reads for a program: those of its project, and of the Pomes that
+# `[replace]` in its Pome.toml takes from a directory. The other dependencies are in Pome.lock, with their
+# hashes.
+#
+# `emela` does not tell which files it reads, so these are all that it may read. When there may be
+# others, nothing is known.
+
+import Std.FileSystem.{FileSystem}
+import Std.Path
+
+import Core.Machine.{Machine}
+import Core.Workspace
+import Core.Workspace.{StepFailed, Workspace}
+
+## The files for the project or the module at `path`. None if it may read others: a module outside of a
+## project, a Pome.toml that is written in another way than usual, and a C file that includes one from
+## elsewhere.
+pub fn of(path: String) -> Option[List[String]] uses { FileSystem } {
+  fs <- FileSystem
+  root = if path.ends_with(".emel") { project_of(directory(path)) } else { Some(path) }
+  root.and_then(|root| {
+    manifest = text_of(Path.join(root, "Pome.toml")).or("")
+    replaced(manifest).and_then(|paths| {
+      roots = [
+        root,
+        ..paths.map(|path| if path.starts_with("/") { path } else { Path.join(root, path) }),
+      ]
+      files = roots.flat_map(|root| {
+        manifests = ["Pome.toml", "Pome.lock"].map(|name| Path.join(root, name))
+        source = Path.join(root, "src")
+        manifests.filter(|file| fs.exists(file)).append(
+          Workspace.files_under(source).map(|name| Path.join(source, name)),
+        )
+      })
+      c = files.filter(|file| file.ends_with(".c") || file.ends_with(".h"))
+      if c.all(|file| includes_only(files, file)) { Some(files) } else { None }
+    })
+  })
+}
+
+## Tells what is in `files`. None if one cannot be read.
+pub fn digest(files: List[String]) -> Option[String]
+  fails StepFailed
+  uses { FileSystem, Machine, Workspace } {
+  known = files.filter_map(|file| {
+    Workspace.own_id(Workspace.file_or_directory("emela", file)).map(|id| [file, id])
+  })
+  if files != [] && known.length() == files.length() {
+    Some(Workspace.digest(List.flatten(known)))
+  } else {
+    None
+  }
+}
+
+## The nearest directory with a Pome.toml, from `dir` up to the working directory.
+fn project_of(dir: String) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  if fs.exists(Path.join(dir, "Pome.toml")) {
+    Some(dir)
+  } else if !dir.contains("/") {
+    None
+  } else {
+    project_of(directory(dir))
+  }
+}
+
+fn directory(path: String) -> String {
+  path.split("/").reverse().drop(1).reverse().join("/")
+}
+
+## The paths in `[replace]` of a Pome.toml. None if it has one that cannot be read here.
+fn replaced(manifest: String) -> Option[List[String]] {
+  (_, found) = manifest.split("\n").map(String.trim).fold(("", Some([])), |(section, found), line| {
+    if line == "" || line.starts_with("#") {
+      (section, found)
+    } else if line.starts_with("[") {
+      usual = line == "[replace]" || !line.contains("replace")
+      (line, if usual { found } else { None })
+    } else if section == "[replace]" {
+      path = line.split("{ path = \"") match {
+        [_, rest] -> rest.split("\"").head()
+        _         -> None
+      }
+      (section, found.and_then(|paths| path.map(|path| paths.append([path]))))
+    } else {
+      (section, if line.starts_with("replace") { None } else { found })
+    }
+  })
+  found
+}
+
+## Whether the C file `file` includes only `files`, the header of Emela and those of the system.
+fn includes_only(files: List[String], file: String) -> Bool uses { FileSystem } {
+  text_of(file) match {
+    None -> False
+    Some(text) -> {
+      included(text).all(|name| {
+        name match {
+          None       -> False
+          Some(name) -> name == "emela.h" || files.any(|other| other == beside(file, name))
+        }
+      })
+    }
+  }
+}
+
+## The names in `#include "name"`. None for one that is not written as a name, such as a macro.
+fn included(text: String) -> List[Option[String]] {
+  text.split("\n").map(String.trim).filter(|line| line.starts_with("#")).filter_map(|line| {
+    words = line.split("#").drop(1).join("#") |> String.trim
+    if words.starts_with("embed") {
+      Some(None)
+    } else if words.starts_with("include") {
+      name = words.split("include").drop(1).join("include") |> String.trim
+      if name.starts_with("<") {
+        None
+      } else if name.starts_with("\"") {
+        Some(name.split("\"").get(1))
+      } else {
+        Some(None)
+      }
+    } else {
+      None
+    }
+  })
+}
+
+## The path of `name` as it is written in `file`.
+fn beside(file: String, name: String) -> String {
+  name.split("/").fold(directory(file), |dir, part| {
+    part match {
+      "."  -> dir
+      ".." -> directory(dir)
+      _    -> "#{dir}/#{part}"
+    }
+  })
+}
+
+fn text_of(path: String) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  (|| Some(fs.read_text(path)))() escape { _ -> None }
+}
+
+@test
+fn the_paths_of_replace_are_read() {
+  manifest = "[dependencies]\n\"a\" = \"v1\"\n\n[replace]\n# Here.\n\"a\" = { path = \"../a\" }\n\"b\" = { path = \"/b\" } # x\n\n[external]\nallow = [\"a\"]\n"
+  assert replaced(manifest) == Some(["../a", "/b"])
+  assert replaced("[pome]\nname = \"a\"\n") == Some([])
+  assert replaced("[replace]\n\"a\".path = \"../a\"\n") == None
+  assert replaced("[replace.\"a\"]\npath = \"../a\"\n") == None
+  assert replaced("replace = { \"a\" = { path = \"../a\" } }\n") == None
+}
+
+@test
+fn the_includes_of_c_are_read() {
+  assert included("#include <a.h>\n  # include \"b.h\" // x\nint i;\n#define X\n") == [Some("b.h")]
+  assert included("#include X\n#embed \"a\"\n") == [None, None]
+  assert beside("./src/a/b.c", "../c.h") == "./src/c.h"
+}

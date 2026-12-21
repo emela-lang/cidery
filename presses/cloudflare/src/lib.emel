@@ -4,8 +4,8 @@
 # is what the checks have seen. The settings stay in the `cloudflare.config.ts` of the project.
 
 import Std.Bytes
-import Std.Command
-import Std.Command.{Request}
+import Cidery.Core.Command
+import Cidery.Core.Command.{Request}
 import Std.Dynamic.{Decode, DecodeError}
 import Std.FileSystem.{FileSystem}
 import Std.Json

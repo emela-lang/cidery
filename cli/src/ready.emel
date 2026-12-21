@@ -1,14 +1,16 @@
 # Executables of the pipelines. One is built when something that it is made of has changed, and is
 # started as it is otherwise, without the compiler of Emela.
 
-import Std.Command
-import Std.Command.{Command}
+import Cidery.Core.Command
+import Cidery.Core.Command.{Command}
 import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
-import Cidery.CCompile.{VARIABLES, cc, cc_reads}
-import Cidery.Emela.{CompileFailed, emela_c, emela_check, emela_project}
+import Cidery.CCompile.{VARIABLES}
+import Cidery.Emela.{CompileFailed, emela_native, emela_project}
+import Cidery.Emela.Sources
+import Cidery.Core.Artifacts.{Artifact}
 import Cidery.Core.Machine.{Machine}
 import Cidery.Core.Options
 import Cidery.Core.Options.{NO_OPTIONS, Options}
@@ -18,7 +20,7 @@ import Cidery.Core.Tool
 import Cidery.Core.Workspace
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-import Pipelines.{Pipeline, inside}
+import Pipelines.{Pipeline}
 
 ## A text that is another one for other compilers, for other environment variables that they read and
 ## on another platform. None if a compiler cannot be looked at.
@@ -44,17 +46,16 @@ pub fn compilers() -> Option[String]
 ## the digest is of, besides `compilers`.
 pub fn executable(
   pipeline: Pipeline,
-  directory: String,
   compilers: Option[String],
   building: fn() -> () uses { Stderr },
 ) -> String
   fails CompileFailed | StepFailed
-  uses { FileSystem, Progress, Runner, Stderr, Workspace } {
+  uses { Env, FileSystem, Machine, Progress, Runner, Stderr, Workspace } {
   known(pipeline.name, compilers) match {
     Some(path) -> path
     None -> {
       building()
-      build(pipeline, directory, compilers)
+      build(pipeline, compilers)
     }
   }
 }
@@ -70,30 +71,17 @@ fn known(name: String, compilers: Option[String]) -> Option[String] uses { FileS
   }
 }
 
-fn build(pipeline: Pipeline, directory: String, compilers: Option[String]) -> String
+fn build(pipeline: Pipeline, compilers: Option[String]) -> String
   fails CompileFailed | StepFailed
-  uses { FileSystem, Progress, Runner, Workspace } {
-  fs <- FileSystem
+  uses { Env, FileSystem, Machine, Progress, Runner, Workspace } {
   ws <- Workspace
   project = emela_project(pipeline.path)
-  sources = emela_check(project).sources.map(|file| ws.locate(file))
-  manifest = [inside(directory, "Pome.toml"), inside(directory, "Pome.lock")]
+  # None for a pipeline of which not all files are known. It is built each time.
+  files = Sources.of(ws.locate(Artifact.file(project))).or([])
   # Read before the build: a file that changes meanwhile is then seen the next time.
-  first = digest(sources, compilers)
-  unit = emela_c(project)
-  # The C files of `@external` are compiled where they are, and include headers from there. The other
-  # sources are in the output.
-  hosts = unit.sources.filter(is_absolute)
-  headers = if hosts == [] {
-    []
-  } else {
-    cc_reads(unit).filter(|file| is_absolute(file) && !hosts.any(|host| host == file))
-  }
-  files = List.flatten([sources, manifest, hosts, headers])
-  path = ws.locate(cc(unit).file)
-  if first == digest(sources, compilers) {
-    write_record(pipeline.name, [path, digest(files, compilers).or(""), ..files])
-  }
+  before = digest(files, compilers)
+  path = ws.locate(emela_native(project).file)
+  write_record(pipeline.name, [path, before.or(""), ..files])
   path
 }
 
@@ -109,10 +97,6 @@ fn write_record(name: String, lines: List[String]) -> () fails StepFailed uses {
 
 fn record_file(name: String) -> String {
   ".cidery/pipelines/#{name}"
-}
-
-fn is_absolute(path: String) -> Bool {
-  path.starts_with("/")
 }
 
 ## Of `compilers`, and the paths and the contents of `files`. None if one cannot be read,

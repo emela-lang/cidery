@@ -1,8 +1,8 @@
 # When a tool runs again, and what a plan shows.
 
 import Std.Bytes
-import Std.Command
-import Std.Command.{Command, Exited, Output, Request}
+import Core.Command
+import Core.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Process.{EXIT_FAILURE, Stdout, StdoutText, TestStdout}
 import Std.Queue.{Queue}

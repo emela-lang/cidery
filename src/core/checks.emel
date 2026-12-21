@@ -4,7 +4,7 @@
 #     checks(|| {
 #       app = emela_project("app")
 #       types = check("types", || emela_check(app))
-#       program = check("program", || app |> emela_c |> cc)
+#       program = check("program", || app |> emela_native)
 #       check("install", || {
 #         passed(types)
 #         passed(program) |> install_as("dist/app")

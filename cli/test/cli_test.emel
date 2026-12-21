@@ -54,18 +54,6 @@ fn a_project_of_pipelines_is_found_from_inside() {
   assert found([("Pome.toml", "[pome]\n"), ("src/main.emel", "fn main() {}\n")]) == "none"
 }
 
-## The answer of a compiler that reads `build/src/a.emel` and `lib.emel`.
-const ANSWER: String = """
-  {
-    "api": 2, "ok": true, "diagnostics": [], "rendered": "",
-    "sources": ["build/src/a.emel", "lib.emel"],
-    "output": {
-      "dir": "out", "entry": "main.c", "digest": null, "packages": [], "tests": null,
-      "cc": {"flags": [], "sources": ["main.c", "/host.c"], "libs": [], "executable": "main"}
-    }
-  }
-  """
-
 handler Unheard: Stderr {
   fn print(_text) { () }
 
@@ -82,28 +70,25 @@ fn builds(change: fn() -> () uses { FileSystem }) -> Int {
 fn builds_with(next: Option[String], change: fn() -> () uses { FileSystem }) -> Int {
   files = [
     ("./build/src/a.emel", "1"),
-    ("build/Pome.toml", "1"),
-    ("build/Pome.lock", "1"),
-    ("./lib.emel", "1"),
-    ("/host.c", "1"),
-    ("/host.h", "1"),
-    ("out/main.c", ""),
-    ("./out/main", "made"),
+    ("./build/Pome.toml", "[replace]\n\"lib\" = { path = \"../lib\" }\n"),
+    ("./build/Pome.lock", "1"),
+    ("./build/../lib/src/lib.emel", "1"),
+    ("./build/src/host.c", "#include \"host.h\"\n"),
+    ("./build/src/host.h", "1"),
   ]
   pipeline = Pipeline(name: "a", path: "build/src/a.emel", about: "")
-  answers = [("emela", exited(0, ANSWER, "")), ("cc", exited(0, "host.o: /host.c /host.h\n", ""))]
-  observe([], files, answers, || {
+  observe([], files, [], || {
     with Unheard {
       (|| {
-        _ = Ready.executable(pipeline, "build", Some("1"), || ())
+        _ = Ready.executable(pipeline, Some("1"), || ())
         change()
-        Ready.executable(pipeline, "build", next, || ())
+        Ready.executable(pipeline, next, || ())
       })() escape {
-        CompileFailed(rendered:, ..) -> rendered
-        StepFailed(message:, ..)     -> message
+        CompileFailed(rendered:) -> rendered
+        StepFailed(message:, ..) -> message
       }
     }
-  }).commands.filter(|command| command.starts_with("emela compiler emit")).length()
+  }).commands.filter(|command| command.starts_with("emela check")).length()
 }
 
 fn write(path: String) -> () uses { FileSystem } {
@@ -115,10 +100,10 @@ fn write(path: String) -> () uses { FileSystem } {
 fn an_executable_is_built_again_when_it_has_to_be() {
   assert builds(|| ()) == 1
   assert builds(|| write("./build/src/a.emel")) == 2
-  assert builds(|| write("./lib.emel")) == 2
-  assert builds(|| write("build/Pome.lock")) == 2
-  assert builds(|| write("/host.c")) == 2
-  assert builds(|| write("/host.h")) == 2
+  assert builds(|| write("./build/../lib/src/lib.emel")) == 2
+  assert builds(|| write("./build/Pome.lock")) == 2
+  assert builds(|| write("./build/src/host.c")) == 2
+  assert builds(|| write("./build/src/host.h")) == 2
   assert builds_with(Some("2"), || ()) == 2
   assert builds_with(None, || ()) == 2
   assert builds(|| write("unrelated.emel")) == 1
@@ -141,6 +126,18 @@ fn init_writes_the_first_pipelines() {
   files = [("Pome.toml", ""), (".gitignore", "target/")].append(HOME)
   wrote = "build/Pome.toml build/src/bundle.emel build/src/native.emel .gitignore"
   assert started(files, Some("../cidery")) == "#{wrote}\ntarget/\n.cidery/\n"
+}
+
+@test
+fn init_takes_the_release_or_a_clone() {
+  assert !manifest(None).contains("[replace]")
+  clone = "\n[replace]\n\"github.com/emela-lang/cidery\" = { path = \"../../cidery\" }\n"
+  assert manifest(Some("../cidery")).contains(clone)
+  assert manifest(None).ends_with("\n\n[external]\nallow = [\"github.com/emela-lang/cidery\"]\n")
+}
+
+fn manifest(home: Option[String]) -> String {
+  Init.files(home).find(|(path, _)| path == "build/Pome.toml").map(|(_, text)| text).or("")
 }
 
 @test

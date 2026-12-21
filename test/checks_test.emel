@@ -1,7 +1,6 @@
 import Std.Clock.{Clock, TestClock}
-import Std.Command.{Command, Output}
 import Std.Env.{Env}
-import Std.FileSystem.{TestFileSystem, TestFiles}
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Instant
 import Std.Process.{EXIT_SUCCESS, StderrText, StdoutText, TestStderr, TestStdout}
 import Std.Queue.{Queue}
@@ -15,13 +14,13 @@ import Core.Checks.{Checks, Group, NotPassed, check, checks, group, passed}
 import Core.Exec.{exec}
 import Core.Progress.{Board, Done, Progress, ProgressToStderr}
 import Core.Report.{require_success}
+import Core.Command.{Command, Output}
 import Core.Plan.{Node}
 import Core.Runner.{OutputsOnDisk, RunOrPlan, Runner}
 import Core.Terminal.{Terminal}
 import Core.Testing.{Arguments, Installed, Seen, exited, observe}
 import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
-import Emela.{TestPlan}
-import Emela.TestReport.{read_tests, require_passed}
+import Emela.{Js, emela_project, emela_test}
 
 fn run(
   args: List[String],
@@ -30,6 +29,7 @@ fn run(
     Async,
     Checks,
     Clock,
+    FileSystem,
     Group,
     Ink,
     Progress,
@@ -37,7 +37,7 @@ fn run(
     Workspace,
   },
 ) -> Seen {
-  observe(args, [("./tool", "")], answers, || {
+  observe(args, [("./tool", ""), ("./app/Pome.toml", "")], answers, || {
     if checks(body) == EXIT_SUCCESS { "success" } else { "failure" }
   })
 }
@@ -186,17 +186,20 @@ fn a_check_that_is_needed_outside_of_a_check_ends_the_rest() {
   assert seen.printed.contains("error: needs a\n")
 }
 
-const PLAN: TestPlan = TestPlan(names: ["t"], filtered_out: 0, event_prefix: "@")
-
 @test
 fn a_plan_does_not_judge_tests_that_did_not_run() {
-  body = || { _ = check("tests", || program() |> read_tests(PLAN) |> require_passed) }
-  seen = run([], [], body)
+  answers = [("emela", exited(1, "test t ... FAILED\n", ""))]
+  body = || { _ = check("tests", || program_of_emela() |> require_success) }
+  seen = run([], answers, body)
   assert seen.result == "failure"
   assert seen.printed.contains("test t ... FAILED")
-  planned = run(["plan"], [], body)
+  planned = run(["plan"], answers, body)
   assert planned.result == "success"
   assert !planned.printed.contains("checks:")
+}
+
+fn program_of_emela() -> Output fails StepFailed uses { FileSystem, Runner, Workspace } {
+  emela_project("app") |> emela_test(Js)
 }
 
 @test
