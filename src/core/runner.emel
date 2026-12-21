@@ -5,12 +5,18 @@ import Std.Bytes
 import Std.Clock.{Clock}
 import Std.Duration
 import Std.Duration.{Duration}
+import Std.Env.{Env}
 import Std.Instant
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem}
 import Std.Queue.{Queue}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
+import Core.Key
+import Core.Key.{Part}
+import Core.Machine.{Machine}
+import Core.Options
+import Core.Options.{Options}
 import Core.Plan
 import Core.Plan.{Create, Keep, Node, Replace, Source, Start}
 import Core.Progress.{Broken, Done, Kept, Progress, Started, file_name}
@@ -22,9 +28,14 @@ pub effect Runner {
   ## A pipeline starts with `file`.
   suspend fn start(file: File) -> ()
   ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
-  ## `inputs` or in `request`.
-  suspend fn make(step: String, request: Request, inputs: List[File], out: String) -> File
-    fails StepFailed
+  ## `inputs`, in `request` or in `options`.
+  suspend fn make(
+    step: String,
+    request: Request,
+    inputs: List[File],
+    options: Options,
+    out: String,
+  ) -> File fails StepFailed
   ## Runs `request`, in a plan as well. For a compiler, which finds out by itself what has changed,
   ## and whose output the next steps need. Follow it with `compiled`.
   suspend fn build(step: String, request: Request, from: File) -> () fails StepFailed
@@ -54,14 +65,20 @@ pub effect Runner {
   fn last(show: fn() -> ExitCode uses { Stdout }) -> ExitCode
 }
 
-## Uncached is a file that is there, and whose inputs are not all known.
-enum Change { New, Changed, Unchanged, Uncached }
+enum Change {
+  New
+  ## `parts` are the ones that are not the same, if they are known.
+  Changed(parts: List[String])
+  Unchanged
+  ## The file is there, and what it is made of is not all known.
+  Uncached
+}
   derive Eq
 
 ## Runs the programs. With the argument `plan` it shows what it would run instead, as a tree when the
 ## pipeline has ended, and with `plan -v` the commands as well.
 ##
-## What a file was made of is kept next to it, in a file that ends with `.key`.
+## What a file was made of is kept next to it, in a file that ends with `.key` (Key).
 pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   init() {
     args <- Args
@@ -86,14 +103,9 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
     resume(())
   }
 
-  suspend fn make(step, request, inputs, out, resume) {
+  suspend fn make(step, request, inputs, options, out, resume) {
     ws <- Workspace
-    ids = inputs.filter_map(|input| Workspace.own_id(input))
-    key = if ids.length() == inputs.length() {
-      Some("#{ids}\n#{request}\n#{version(step, request)}")
-    } else {
-      None
-    }
+    key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
     change = change(out, key)
     from = inputs.map(|input| ws.locate(input))
     if self.planning {
@@ -162,10 +174,15 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   suspend fn compiled(step, from, file, about, resume) {
     ws <- Workspace
     out = ws.locate(file)
-    key = Workspace.own_id(file)
+    key = Workspace.own_id(file).map(|id| Key.render([Part(label: "output", value: id)]))
     source = ws.locate(from)
     if self.planning {
-      plan(file_node(step, change(out, key), [source], out, about, []))
+      # The compiler has run, and does not tell what has changed.
+      change = change(out, key) match {
+        Changed(..) -> Changed(parts: [])
+        other       -> other
+      }
+      plan(file_node(step, change, [source], out, about, []))
     } else {
       progress <- Progress
       remember(step, out, key)
@@ -205,18 +222,44 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
 
 # ---- What a file was made of ----
 
+## Everything that `request` makes its file of. None if it is not all known.
+fn parts(step: String, request: Request, inputs: List[File], options: Options) -> Option[List[Part]]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  ws <- Workspace
+  machine <- Machine
+  known = inputs.filter_map(|input| {
+    Workspace.own_id(input).map(|id| Part(label: "input #{file_name(ws.locate(input))}", value: id))
+  })
+  if known.length() < inputs.length() {
+    None
+  } else {
+    Options.parts(step, request, options).and_then(|read| {
+      Tool.identity(step, request).map(|tool| {
+        List.flatten(
+          [
+            known,
+            [Part(label: "command", value: "#{request}")],
+            [Part(label: "tool #{file_name(request.program)}", value: tool)],
+            [Part(label: "platform", value: machine.platform())],
+            read,
+          ],
+        )
+      })
+    })
+  }
+}
+
 ## Whether `out` has to be made.
 fn change(out: String, key: Option[String]) -> Change uses { FileSystem } {
   fs <- FileSystem
   before = (|| Some(fs.read_text(key_file(out))))() escape { _ -> None }
-  if !fs.exists(out) || before == None {
-    New
-  } else if key == None {
-    Uncached
-  } else if before == key {
-    Unchanged
-  } else {
-    Changed
+  (before, key) match {
+    (None, _)                                     -> New
+    _ where !fs.exists(out)                       -> New
+    (_, None)                                     -> Uncached
+    (Some(before), Some(key)) where before == key -> Unchanged
+    (Some(before), Some(key))                     -> Changed(parts: Key.changed(before, key))
   }
 }
 
@@ -254,12 +297,6 @@ fn key_file(out: String) -> String {
   "#{out}.key"
 }
 
-## What the tool says about itself, so that another version of it makes the file again.
-fn version(step: String, request: Request) -> String fails StepFailed uses { Command } {
-  output = Tool.output(step, Request(args: ["--version"], ..request))
-  "#{output.stdout |> Bytes.decode_utf8}"
-}
-
 # ---- The plan ----
 
 const NODE: Node = Node(
@@ -281,10 +318,11 @@ fn file_node(
   details: List[String],
 ) -> Node {
   (mark, word) = change match {
-    New       -> (Create, "new")
-    Changed   -> (Replace, "changed")
-    Unchanged -> (Keep, "unchanged")
-    Uncached  -> (Replace, "always made")
+    New                -> (Create, "new")
+    Changed(parts: []) -> (Replace, "changed")
+    Changed(parts:)    -> (Replace, "changed: #{parts.join(", ")}")
+    Unchanged          -> (Keep, "unchanged")
+    Uncached           -> (Replace, "always made")
   }
   about = if about == "" { word } else { "#{word}, #{about}" }
   Node(id: Some(out), from:, mark:, name: file_name(out), step:, about:, details:)

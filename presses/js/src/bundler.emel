@@ -9,7 +9,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Cidery.Core.Artifacts.{Artifact, JsModule}
-import Cidery.Core.Options.{Options, with_options}
+import Cidery.Core.Options.{Options, Reading, Variable}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
@@ -37,16 +37,22 @@ pub layer Webpack { WebpackCli(program: "webpack", minify: True, args: [], reads
 
 # ---- With other options ----
 #
-# `args` are added at the end of the command line. `reads` are the files that the bundler reads because
-# of them, such as the one of `--config`. Without `reads`, a bundler with such a file always runs.
+# `args` are added at the end of the command line. `reads` is what the bundler reads because of them:
+# the files, such as the one of `--config`, and the environment variables besides VARIABLES. Without
+# the files, a bundler with such an option always runs.
+
+## The environment variables that every bundler reads, or the JS host that runs it.
+const VARIABLES: List[Reading] = ["NODE_ENV", "NODE_OPTIONS", "NODE_PATH"].map(
+  |name| Variable(name:),
+)
 
 pub handler RolldownCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
@@ -65,9 +71,9 @@ pub handler EsbuildCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
@@ -91,9 +97,9 @@ pub handler BunBuildCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
@@ -123,9 +129,9 @@ pub handler WebpackCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
@@ -158,8 +164,9 @@ pub fn bundle_with(
   runner <- Runner
   path = ws.locate(entry.file)
   out = Path.join(ws.output(step, [program, ..args(path, "bundle.mjs")]), "bundle.mjs")
-  input = with_options(step, Artifact.file(entry), ".", options)
-  file = runner.make(step, Command.new(program, args(path, out)), [input], out)
+  options = Options(reads: VARIABLES.append(options.reads), ..options)
+  request = Command.new(program, args(path, out))
+  file = runner.make(step, request, [Artifact.file(entry)], options, out)
   JsModule(file:, needs: [])
 }
 

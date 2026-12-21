@@ -1,25 +1,40 @@
 # Executables of the pipelines. One is built when something that it is made of has changed, and is
 # started as it is otherwise, without the compiler of Emela.
 
-import Std.Bytes
 import Std.Command
+import Std.Command.{Command}
+import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
-import Cidery.CCompile.{CCompile, cc}
+import Cidery.CCompile.{CCompile, VARIABLES, cc}
 import Cidery.Emela.{CompileFailed, EmelaCompile}
+import Cidery.Core.Machine.{Machine}
+import Cidery.Core.Options
+import Cidery.Core.Options.{NO_OPTIONS, Options}
 import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Tool
 import Cidery.Core.Workspace
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 import Pipelines.{Pipeline, inside}
 
-## The versions of the compilers. Another one makes the executables again.
-pub fn compilers() -> String fails StepFailed uses { Runner } {
-  runner <- Runner
-  ["emela", "cc"].map(|program| {
-    "#{runner.ask(program, Command.new(program, ["--version"])).stdout |> Bytes.decode_utf8}"
-  }).join("\n")
+## A text that is another one for other compilers, for other environment variables that they read and
+## on another platform. None if a compiler cannot be looked at.
+pub fn compilers() -> Option[String]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  machine <- Machine
+  options = Options(reads: VARIABLES, ..NO_OPTIONS)
+  read = Options.parts("cc", Command.new("cc", []), options)
+  emela = Tool.identity("emela", Command.new("emela", []))
+  cc = Tool.identity("cc", Command.new("cc", []))
+  (read, emela, cc) match {
+    (Some(read), Some(emela), Some(cc)) -> {
+      Some(Workspace.digest([machine.platform(), emela, cc, "#{read}"]))
+    }
+    _ -> None
+  }
 }
 
 ## The path of an executable of `pipeline`, made by `compilers`. Calls `building` before it builds one.
@@ -29,7 +44,7 @@ pub fn compilers() -> String fails StepFailed uses { Runner } {
 pub fn executable(
   pipeline: Pipeline,
   directory: String,
-  compilers: String,
+  compilers: Option[String],
   building: fn() -> () uses { Stderr },
 ) -> String
   fails CompileFailed | StepFailed
@@ -44,7 +59,7 @@ pub fn executable(
 }
 
 ## The executable of the last build, if it is still good.
-fn known(name: String, compilers: String) -> Option[String] uses { FileSystem } {
+fn known(name: String, compilers: Option[String]) -> Option[String] uses { FileSystem } {
   fs <- FileSystem
   record = fs.read_text(record_file(name)) escape { _ -> "" }
   record.split("\n") match {
@@ -54,7 +69,7 @@ fn known(name: String, compilers: String) -> Option[String] uses { FileSystem } 
   }
 }
 
-fn build(pipeline: Pipeline, directory: String, compilers: String) -> String
+fn build(pipeline: Pipeline, directory: String, compilers: Option[String]) -> String
   fails CompileFailed | StepFailed
   uses { CCompile, EmelaCompile, FileSystem, Runner, Workspace } {
   fs <- FileSystem
@@ -101,12 +116,13 @@ fn is_absolute(path: String) -> Bool {
   path.starts_with("/")
 }
 
-## Of `compilers`, and the paths and the contents of `files`. None if one cannot be read.
-fn digest(files: List[String], compilers: String) -> Option[String] uses { FileSystem } {
+## Of `compilers`, and the paths and the contents of `files`. None if one cannot be read,
+## or `compilers` is None.
+fn digest(files: List[String], compilers: Option[String]) -> Option[String] uses { FileSystem } {
   fs <- FileSystem
   texts = files.filter_map(|file| (|| Some(fs.read_text(file)))() escape { _ -> None })
   if files != [] && texts.length() == files.length() {
-    Some(Workspace.digest([compilers, ..files.append(texts)]))
+    compilers.map(|compilers| Workspace.digest([compilers, ..files.append(texts)]))
   } else {
     None
   }

@@ -1,0 +1,130 @@
+# The host functions, on the files of this machine, and what is kept of them.
+
+import Std.Command
+import Std.Command.{Command}
+import Std.Env.{Env}
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
+import Std.Process.{Process}
+import Std.State.{State}
+
+import Core.Machine.{Machine, SystemMachine}
+import Core.Testing.{Variables, exited}
+import Core.Tool
+import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
+
+fn write(path: String, text: String) -> () uses { FileSystem } {
+  fs <- FileSystem
+  (|| {
+    fs.create_directory("target/machine")
+    fs.write_text(path, text)
+  })() escape { _ -> panic("cannot write `#{path}`") }
+}
+
+## `count` times the letter a.
+fn letters(count: Int) -> String {
+  List.range(0, count).map(|_| "a").join("")
+}
+
+@test
+fn a_file_is_known_by_its_contents() {
+  with Process, SystemMachine {
+    machine <- Machine
+    file = |name: String, text: String| {
+      path = "target/machine/#{name}"
+      write(path, text)
+      machine.sha256(path)
+    }
+    # The examples of FIPS 180-4, and lengths around the end of a block and of a read.
+    assert file("empty", "")
+      == Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assert file("abc", "abc")
+      == Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assert file("55", letters(55))
+      == Some("9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318")
+    assert file("56", letters(56))
+      == Some("b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a")
+    assert file("64", letters(64))
+      == Some("ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb")
+    assert file("65536", letters(65536))
+      == Some("bf718b6f653bebc184e1479f1935b8da974d701b893afcf49e701f3e2f9f9c5a")
+    assert file("70000", letters(70000))
+      == Some("66915c0872933db504e7578828dd85b7e74a4e0a061f9756793b89c4151bd4b5")
+    assert machine.sha256("target/machine/none") == None
+  }
+}
+
+@test
+fn a_program_is_found_as_the_shell_finds_it() {
+  with Process, SystemMachine {
+    machine <- Machine
+    write("target/machine/text", "")
+    sh = machine.find("sh", ".", "/none:/bin")
+    assert sh != None
+    assert machine.find("sh", "/bin", "") == sh
+    assert machine.find("/bin/sh", ".", "") == sh
+    assert machine.find("./sh", "/bin", "/none") == sh
+    assert machine.find("sh", ".", "/none") == None
+    # It is not a program, and neither is a directory.
+    assert machine.find("text", "target", "machine") == None
+    assert machine.find("machine", "target", ".") == None
+  }
+}
+
+@test
+fn a_stamp_is_another_one_after_a_write() {
+  with Process, SystemMachine {
+    machine <- Machine
+    path = "target/machine/stamp"
+    write(path, "1")
+    before = machine.stamp(path)
+    assert before != "" && machine.stamp(path) == before
+    write(path, "22")
+    assert machine.stamp(path) != before
+    assert machine.stamp("target/machine/none") == ""
+  }
+}
+
+## A tool whose file has a `stamp` and is `sha256`. Counts how often it is read.
+handler Counted(stamp: String, sha256: String): Machine {
+  init(stamp: String, sha256: String) { Self(stamp:, sha256:) }
+
+  fn platform() { "" }
+
+  fn find(program, _dir, _path) { Some("/bin/#{program}") }
+
+  fn stamp(_path) { self.stamp }
+
+  fn sha256(_path) {
+    reads <- State[Int]
+    reads.update(|n| n + 1)
+    Some(self.sha256)
+  }
+}
+
+handler Silent: Command {
+  suspend fn run(_request, resume) { resume(exited(0, "1", "")) }
+}
+
+@test
+fn a_tool_is_read_once_until_its_stamp_changes() {
+  reads = |second: String| {
+    (_, count) = State.run(0, || {
+      State.run(TestFiles(files: [], directories: ["."]), || {
+        with TestFileSystem, Silent, Variables(list: []), LocalWorkspace(root: "o") {
+          first = with Counted(stamp: "1", sha256: "a") { ask() }
+          again = with Counted(stamp: second, sha256: "a") { ask() }
+          # The stamp is of this machine, and is not in the identity.
+          assert first == again && first != None
+        }
+      })
+    })
+    count
+  }
+  assert reads("1") == 1
+  assert reads("2") == 2
+  assert reads("") == 2
+}
+
+fn ask() -> Option[String] uses { Command, Env, FileSystem, Machine, Workspace } {
+  Tool.identity("tool", Command.new("tool", [])) escape { StepFailed(..) -> None }
+}
