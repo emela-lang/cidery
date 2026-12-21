@@ -21,8 +21,8 @@ fn main() {
   directory that the code goes to: `Pb` for `src/pb`
 - `protoc(plugin, options)` is for another plugin, such as `protoc-gen-es`
 
-`Buf` runs `buf generate`, which starts the plugin: both have to be on PATH, and
-`cidery install buf protoc-gen-emela` gets them. `BufCli(program:, args:)` takes other options. The
-effect `Protoc` is for a handler of another compiler.
+`Buf` runs `buf generate`, which starts the plugin: both have to be on PATH. The `mise.toml` of
+`examples/protobuf` gets them with [mise](https://mise.jdx.dev). `BufCli(program:, args:)` takes other
+options. The effect `Protoc` is for a handler of another compiler.
 
 The Pome is `github.com/emela-lang/cidery/plugins/protobuf`. See the README of Cidery for how to start.

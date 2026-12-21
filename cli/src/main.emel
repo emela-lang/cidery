@@ -13,7 +13,6 @@ import Cidery.Workspace.{StepFailed}
 
 import Handover.{Exec, Handover}
 import Init
-import Install
 import Pipelines
 import Pipelines.{NoPipelines, Pipeline}
 import Ready
@@ -24,7 +23,6 @@ pub enum Action {
   Help
   Version
   Init(home: Option[String])
-  Install(tools: List[String])
   Start(name: String, args: List[String])
   Wrong(message: String)
 }
@@ -38,7 +36,6 @@ const USAGE: String = """
     cidery <name> [arguments]   run a pipeline
     cidery plan <name> [-v]     show what a pipeline would do, and with -v the commands
     cidery init [path]          make the first pipelines, with the clone of Cidery at path
-    cidery install [tool ...]   get the tools of tools.toml, after adding tool or tool@version
 
   `cidery run <name>` runs a pipeline that has the name of a command.
   """
@@ -54,7 +51,6 @@ pub fn parse(args: List[String]) -> Action {
     ["init"]                               -> Init(home: None)
     ["init", home]                         -> Init(home: Some(home))
     ["init", ..]                           -> Wrong("`init` takes one path")
-    ["install", ..tools]                   -> Install(tools:)
     ["plan"]                               -> Wrong("which pipeline?")
     ["run"]                                -> Wrong("which pipeline?")
     ["plan", name]                         -> Start(name:, args: ["plan"])
@@ -105,12 +101,6 @@ fn main() -> ExitCode {
           out.print_line("\nTry `cidery plan native`.")
           EXIT_SUCCESS
         }
-        Install(tools:) -> {
-          Install.install(Pipelines.directory(), tools).each(|tool| {
-            out.print_line("#{tool.name |> color(208) |> bold |> pad_end(18)}#{tool.version}")
-          })
-          EXIT_SUCCESS
-        }
         Start(name:, args:) -> {
           directory = Pipelines.directory()
           pipelines = Pipelines.find(directory)
@@ -118,9 +108,8 @@ fn main() -> ExitCode {
             Some(pipeline) -> {
               building = || err.print_line("building the pipeline `#{name}`")
               handover <- Handover
-              env = Install.search_path(directory).map(|path| [("PATH", path)]).or([])
               path = Ready.executable(pipeline, directory, building)
-              reason = handover.become(path, args, env)
+              reason = handover.become(path, args)
               err.print_line("error: cannot start `#{path}`: #{reason}")
               EXIT_FAILURE
             }

@@ -35,6 +35,23 @@ A step takes the kind of thing that the one before it gives: `emela_project` mak
 refuses another path before a tool starts. `examples/pipelines`
 has a file for each target, for another bundler and for tests.
 
+## What Cidery promises
+
+- `main` is the whole pipeline. A plugin gives steps to call: it cannot add one by itself, nor change
+  another
+- A plan and a run are the same program. There is no phase of configuration before the work
+- It works in an ordinary directory, with the tools on your PATH. There is no store and no sandbox
+- When Cidery does not know all that a step reads, the step runs. An old result is worse than a slow
+  one. [What runs again](#what-runs-again) has the cases where this does not hold yet
+
+A step takes something that a step before it made, or makes something for the next one. What does
+neither is not for Cidery:
+
+- Steps of any shell command, and tasks that depend on each other by name. The tasks of
+  [mise](https://mise.jdx.dev) or [just](https://just.systems) do that, and can call `cidery`
+- Getting tools and choosing their versions. See [Tools](#tools)
+- Environment variables and `.env` files
+
 ## Plugins
 
 These come with Cidery, as modules:
@@ -133,8 +150,7 @@ The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS
 
 ## The command `cidery`
 
-`cli/` is a command that saves typing. It needs `emela` and `cc` on your PATH, and `curl`,
-`tar` and `unzip` to install tools:
+`cli/` is a command that saves typing. It needs `emela` and `cc` on your PATH:
 
 ```sh
 (cd build && emela pome install)
@@ -157,42 +173,31 @@ cidery native
 | `cidery <name> [arguments]` | Runs one. `cidery run <name>` is for a pipeline that is called `plan` or `init` |
 | `cidery plan <name> [-v]` | Shows what it would do, and with `-v` the commands |
 | `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
-| `cidery install [tool ...]` | Gets the tools of the project, after adding the named ones. See below |
 
 It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
 Cidery or of a plugin, its `Pome.toml` or its `Pome.lock` has changed. Otherwise the executable starts
 without the compiler. Headers of the C files and a newer `emela` are not looked at: delete `.cidery`
 after those.
 
-### Tools of the project
+## Tools
 
-`build/tools.toml` has the tools of the pipelines, at exact versions:
+Cidery runs the tools that are on your PATH, and does not get them. To have the same versions on every
+machine, use a tool for that, such as [mise](https://mise.jdx.dev), with a `mise.toml` in your project:
 
 ```toml
-rolldown = "1.5.1"
+[tools]
+node = "24.11.1"
+"npm:rolldown" = "1.5.1"
 wasmtime = "51.0.2"
-"npm:typescript" = "5.9.3"
 ```
 
 ```sh
-cidery install                       # gets them
-cidery install rolldown bun@1.5.0    # adds tools first. Without a version it is the latest one
+mise install
+mise exec -- cidery bundle    # or `cidery bundle`, in a shell with `mise activate`
 ```
 
-Pipelines that `cidery` starts find these before the ones on your PATH. If `tools.toml` has changed
-since the last `cidery install`, they do not start.
-
-| Tool | From |
-|---|---|
-| `wasmtime`, `bun`, `deno`, `protoc-gen-emela` | Their releases on GitHub |
-| `node`, with `npm` | nodejs.org. Needs a version |
-| `rolldown`, `esbuild`, `webpack`, `webpack-cli`, `buf`, `npm:<package>` | npm, which has to be there: install `node` as well, or have it on your PATH |
-
-Commit `tools.lock` and `tools.npm.json`, which are written next to `tools.toml`. The first has the
-checksum that the makers of a tool publish, for macOS and Linux on arm64 and x64, and an archive with
-another one is not unpacked. The second is the lockfile of npm. Scripts of npm packages are not run.
-
-`emela`, `cc` and `moon` are not among the tools yet. The archives are kept in `~/.cache/cidery`.
+Cidery asks a tool for its version before it takes an old result, so another version makes the file
+again, however it was installed.
 
 ## Plan
 
@@ -272,7 +277,7 @@ proto
 if it would touch a file that it did not write, or one that was changed by hand since. It knows them
 from `.key` in the directory, which belongs in the repository with the code.
 
-See `examples/protobuf`.
+See `examples/protobuf`, which has its tools in a `mise.toml`.
 
 ## What runs again
 

@@ -1,5 +1,0 @@
-# Written by `cidery install`. Do not edit.
-protoc-gen-emela 0.2.0 DarwinArm 0c957661d9a50809a91973ee3e8f204e1787cd894627fff83462762a566b6855 https://github.com/Allianaab2m/protoc-gen-emela/releases/download/v0.2.0/protoc-gen-emela_0.2.0_darwin_arm64.tar.gz
-protoc-gen-emela 0.2.0 DarwinX64 ebf2776221ec0129e9d1b22b3fa6f7a28ff85502bc25370c03f61a7c0313ada3 https://github.com/Allianaab2m/protoc-gen-emela/releases/download/v0.2.0/protoc-gen-emela_0.2.0_darwin_amd64.tar.gz
-protoc-gen-emela 0.2.0 LinuxArm 2c6deb3278b2b7f9eb658e2231e62c2cbc737858b09350be9e76e1aa953b44ba https://github.com/Allianaab2m/protoc-gen-emela/releases/download/v0.2.0/protoc-gen-emela_0.2.0_linux_arm64.tar.gz
-protoc-gen-emela 0.2.0 LinuxX64 e85df29f7d8056c7e5977f2b94f7cbdd0ad87f422933bb3390d6158a7180a2bd https://github.com/Allianaab2m/protoc-gen-emela/releases/download/v0.2.0/protoc-gen-emela_0.2.0_linux_amd64.tar.gz
