@@ -1,8 +1,8 @@
 # The step that makes an executable out of C sources that a compiler wrote.
 
 import Std.Bytes
-import Std.Command
-import Std.Command.{Output}
+import Core.Command
+import Core.Command.{Output}
 import Std.FileSystem.{FileSystem}
 import Std.Path
 

@@ -30,7 +30,7 @@ with Local, MoonBit {
 ```
 
 A step takes the type of artifact that the one before it gives: `emela_project` makes an `EmelaProject`,
-`emela_js` a `JsModule`, and `cc` an `Executable`. So steps in the wrong order, such as
+`emela_js` a `JsModule`, and `emela_native` an `Executable`. So steps in the wrong order, such as
 `emela_js |> exec`, are a type error. `emela_project` looks for a Pome.toml or an `.emel` file, and
 refuses another path before a tool starts. `examples/pipelines`
 has a file for each target, for another bundler and for tests.
@@ -61,8 +61,8 @@ tools come from presses. These come with Cidery, as modules:
 
 | Module | Steps | Needs on PATH |
 |---|---|---|
-| `Cidery.Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests`, `show_all_tests`, `require_passed` of `Cidery.Emela.TestReport` | `emela` |
-| `Cidery.CCompile` | `cc` | `cc` |
+| `Cidery.Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_native`, `emela_wasm`, `emela_test` | `emela`, and `cc` for `emela_native` |
+| `Cidery.CCompile` | `cc`, for the C that another compiler wrote | `cc` |
 | `Cidery.Wasmtime` | `wasmtime` | `wasmtime` |
 
 The others are Pomes of their own, in this repository or elsewhere, and go in the `Pome.toml` of your
@@ -84,7 +84,7 @@ only what is not usual:
 ```emela
 app |> rolldown
 app |> rolldown_with(BundleOptions(minify: False, ..BUNDLE_OPTIONS))
-emela_project_with("app", EmelaOptions(args: ["--no-opt"], ..EMELA_OPTIONS)) |> emela_js
+emela_project_with("app", EmelaOptions(program: "/opt/emela/bin/emela", ..EMELA_OPTIONS)) |> emela_js
 ```
 
 Steps that take and give the same types replace each other, as `rolldown` and `esbuild` do, and one
@@ -111,10 +111,9 @@ Your pipeline
                                  ▼
 Presses, for each language or tool: functions from an artifact to the next
 ┌──────────────────────────────────────────────────────────────────┐
-│  emela_js    EmelaProject ──▶ JsModule                           │
-│  rolldown    JsModule     ──▶ JsModule                           │
-│  emela_c     EmelaProject ──▶ CUnit                              │
-│  cc          CUnit        ──▶ Executable                         │
+│  emela_js      EmelaProject ──▶ JsModule                         │
+│  rolldown      JsModule     ──▶ JsModule                         │
+│  emela_native  EmelaProject ──▶ Executable                       │
 └────────────────────────────────┬─────────────────────────────────┘
                                  │ asks to run a program
                                  ▼
@@ -223,16 +222,9 @@ emela run src/test_native.emel
 
 ### Before the first release
 
-No release of Emela can build Cidery yet. It needs `Std.Command`, which is
-[a proposal](https://github.com/emela-lang/spec/pull/39), and the command `emela compiler`. Both are in
-the branch `experimental/compiler-api` of Emela. Build it, and put `target/release/emela` on your PATH:
-
-```sh
-cargo build --release -p emela-cli
-```
-
-`build/Pome.toml` then also needs a `[replace]` that points to a clone of this repository, here one next
-to `my-app`:
+Cidery needs Emela 0.29.2 or later. Until Cidery has a release of its own, `build/Pome.toml` also needs a
+`[replace]` that points to a clone of this repository, here one next to `my-app`. `cidery init ../cidery`
+writes it:
 
 ```toml
 [replace]
@@ -250,10 +242,10 @@ emela run build/src/cli.emel       # makes dist/cidery
 cp dist/cidery ~/.local/bin/       # or another directory on your PATH
 ```
 
-In a project of Emela, with a clone of Cidery next to it:
+In a project of Emela:
 
 ```sh
-cidery init ../cidery    # makes build/ with two pipelines
+cidery init              # makes build/ with two pipelines
 cidery                   # lists them
 cidery plan native
 cidery native
@@ -264,11 +256,11 @@ cidery native
 | `cidery` | Lists the pipelines: the files in `build/src` with a `main`, with the first line of their comment |
 | `cidery <name> [arguments]` | Runs one. `cidery run <name>` is for a pipeline that is called `plan` or `init` |
 | `cidery plan <name> [-v]` | Shows what it would do, and with `-v` the commands |
-| `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
+| `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. With the path of a clone of Cidery, or `CIDERY_HOME`, the pipelines use it in place of the release |
 
-It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
-Cidery or of a press, its `Pome.toml` or its `Pome.lock` has changed, or a header that its C files
-include, or `emela` or `cc` itself. Otherwise the executable starts without the compiler.
+It builds an executable of a pipeline the first time, and again when a file in `build/src`, its
+`Pome.toml` or its `Pome.lock` has changed, a file of a Pome in its `[replace]`, or `emela` or `cc` itself.
+Otherwise the executable starts without the compiler.
 
 ## Tools
 
@@ -300,17 +292,17 @@ The file of the pipeline is the same:
 ```
 $ cidery plan both
 app
-├─ = main.mjs        emela        unchanged, js, from 1 file
+├─ = main.mjs        emela        unchanged, js
 │  └─ ~ bundle.mjs   bun          changed: tool bun
-└─ = main.c          emela        unchanged, native, from 1 file
-   └─ + main         cc           new
+└─ + main            emela        new
 ```
 
 `+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run. `plan -v`
 has the commands as well.
 
 Only the compilers and the generators of code run in a plan, and they write to `.cidery`: the steps
-after them depend on what they give. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
+after them depend on what they give. `emela_native` only looks for errors, since the C compiler takes
+its time. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
 What a program would write is not known, and is empty in a plan.
 
 ## Output
@@ -319,7 +311,7 @@ Standard output has only the result of a pipeline, so `$(emela run src/bundle.em
 the bundle. What happens on the way goes to standard error, a line for each thing that is made:
 
 ```
-✓ main.mjs          ← app           emela        js, from 1 file
+✓ main.mjs          ← app           emela        js
 = bundle.mjs        ← main.mjs      rolldown     unchanged
 $ bundle.mjs                        node
 ```
@@ -331,9 +323,9 @@ On a terminal, the steps that run now are below these lines, with a spinner and 
 are drawn again in place, and go away when the step ends (Ctrl-C leaves the last ones):
 
 ```
-✓ main.mjs          ← app           emela        js, from 1 file
+✓ main.mjs          ← app           emela        js
 ⠹ bundle.mjs        ← main.mjs      rolldown     0.7s
-⠹ main              ← main.c        cc           0.7s
+⠹ main              ← app           emela        0.7s
 ```
 
 A file, a pipe and a terminal with `TERM=dumb` get only the lines that stay.
@@ -348,13 +340,13 @@ What a step gives is a value, so a pipeline branches by using one twice:
 ```emela
 app = emela_project("app")
 app |> emela_js |> rolldown |> show_path
-app |> emela_c |> cc |> show_path
+app |> emela_native |> show_path
 ```
 
 Branches that do not need each other can run at the same time, with `Std.Task`:
 
 ```emela
-(js, exe) = Task.both(|| app |> emela_js |> rolldown, || app |> emela_c |> cc)
+(js, exe) = Task.both(|| app |> emela_js |> rolldown, || app |> emela_native)
 ```
 
 ## Checks in CI
@@ -367,11 +359,8 @@ with Local {
   checks(|| {
     app = emela_project("app")
     format = check("format", || emela_format_check(app))
-    tests = check("tests", || {
-      tests = emela_js_tests(app)
-      tests.program |> node([]) |> read_tests(tests.plan) |> require_passed
-    })
-    program = check("program", || app |> emela_c |> cc)
+    tests = check("tests", || app |> emela_test(Js) |> require_success)
+    program = check("program", || app |> emela_native)
     check("install", || {
       passed(format)
       passed(tests)
@@ -399,8 +388,8 @@ checks: FAILED. 2 passed; 1 failed; 1 skipped
 - Start a check with its `passed`, because what is done before them stays done. Nothing tells you when you
   leave one out whose value is not used, such as `passed(tests)`
 - A `check` passes if its work does not fail. A program that exits with another code than 0, and tests
-  that did not pass, are values: end with `require_success` of `Cidery.Core.Report`, or with
-  `require_passed`. `show` and `show_tests` give an exit code, which a `check` does not look at
+  that did not pass, are values: end with `require_success` of `Cidery.Core.Report`. `show` gives an
+  exit code, which a `check` does not look at
 - `proof` gives a `Proof` that a check has passed. A step of your own that takes one cannot be called without
   a check, as `deploy` of [`presses/cloudflare`](presses/cloudflare)
 - With `Task.both`, checks run at the same time
@@ -435,24 +424,24 @@ See `examples/protobuf`, which has its tools in a `mise.toml`.
 
 ## What runs again
 
-`cc`, `bundle` and `protoc` do not run when all of this is the same as the last time. A plan names
+`emela_native`, `rolldown` and `buf` do not run when all of this is the same as the last time. A plan names
 what is not:
 
 | | |
 |---|---|
-| `input` | What the step before made |
+| `input` | What the step before made. For `emela_native`, the sources |
 | `command` | The command line |
-| `tool` | The program: its file, and its `--version`. For `protoc`, the plugin as well |
+| `tool` | The program: its file, and its `--version`. For `buf`, the plugin as well, and for `emela_native` the C compiler |
 | `platform` | The operating system and the processor |
-| `env` | The environment variables that the press names, such as `SDKROOT` and `NIX_LDFLAGS` for `cc` |
+| `env` | The environment variables that the press names, such as `SDKROOT` and `NIX_LDFLAGS` for a C compiler |
 | `file`, `directory` | The files in `reads`, below |
 
-The compiler always runs, and gives a digest of what it
-wrote; a change of the source that does not change the output, such as a comment, stops there.
+`emela_js` and `emela_wasm` always run, and the steps after them look at what the compiler wrote; a change
+of the source that does not change the output, such as a comment, stops there.
 
-- For C, `cc` is asked which files it reads (`cc -MM`), when the compiler does not tell: a program of
-  Emela with C files of its own (`@external`) is compiled again when one of them, or a header that they
-  include, has changed
+- The sources of `emela_native` are all the files in `src` of the project and of each Pome that its
+  `[replace]` takes from a directory, with their `Pome.toml` and `Pome.lock`. With a C file (`@external`)
+  that includes a file from elsewhere, and for a module outside of a project, it always runs
 - A program of Emela with JS files of its own has no digest, because they may import any file. Its
   later steps always run
 - So they do after a program that imports a package, until `with_module` provides it, and after a
@@ -498,8 +487,7 @@ Leave out `.cidery/local`: it has the digests of the tools of one machine, and i
     restore-keys: cidery-${{ runner.os }}-${{ runner.arch }}-
 ```
 
-A program with C files of its own is compiled again when the project is in another directory, because
-the command line has their absolute paths. Take a `.cidery` only from where you would take an
+Take a `.cidery` only from where you would take an
 executable: nothing checks that its files are what the tools made.
 
 ## Writing a press
@@ -560,6 +548,9 @@ Without a `cidery` yet, `emela run build/src/ci.emel` does the same.
 - The directory of a step's output is named after the command, not after the contents of its input.
   Building again overwrites it, and two builds of the same thing at the same time write to the same
   files.
+- A step that is interrupted, because another one at the same time has failed, stops its program. With
+  Emela 0.29.2 the pipeline does not wait for the end of that program
+  ([emela#1158](https://github.com/emela-lang/emela/pull/1158)).
 - `show` prints when the program has ended. The program has no standard input, and an HTTP service,
   which does not end, shows nothing.
 

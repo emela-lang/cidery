@@ -1,7 +1,7 @@
 # A step out of a command line: what it starts, when it runs again, and what it refuses.
 
 import Std.Bytes
-import Std.Command.{Command, Exited, Output}
+import Core.Command.{Command, Exited, Output}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Process.{StdoutText, TestStdout}
 import Std.Queue.{Queue}

@@ -1,7 +1,7 @@
 # Runs the tool of a step, for handlers written as "start this program and look at the exit code".
 
 import Std.Bytes.{Bytes}
-import Std.Command.{
+import Core.Command.{
   Command,
   CommandFailure,
   Output,

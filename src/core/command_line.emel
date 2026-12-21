@@ -5,7 +5,7 @@
 # What the tool takes and makes is in the command line itself, so neither can be left out by accident.
 # What else it reads is `Unknown` until the pipeline says so, and then the step always runs.
 
-import Std.Command
+import Core.Command
 import Std.FileSystem.{FileSystem}
 import Std.Path
 

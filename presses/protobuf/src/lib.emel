@@ -1,7 +1,7 @@
 # Protocol Buffers, for Cidery: the steps that generate code out of `.proto` files. `buf` starts a plugin
 # `protoc-gen-<language>` for it.
 
-import Std.Command
+import Cidery.Core.Command
 import Std.Dynamic.{Encode}
 import Std.FileSystem.{FileSystem}
 import Std.Json

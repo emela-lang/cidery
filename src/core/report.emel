@@ -1,7 +1,7 @@
 # The last steps of a pipeline, which show its result on standard output.
 
 import Std.Bytes.{Bytes}
-import Std.Command.{Exited, Output, Signaled}
+import Core.Command.{Exited, Output, Signaled}
 import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 
 import Core.Artifacts.{Artifact}

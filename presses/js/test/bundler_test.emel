@@ -1,4 +1,4 @@
-import Std.Command.{Output}
+import Cidery.Core.Command.{Output}
 import Std.FileSystem.{FileSystem}
 
 import Bundler.{

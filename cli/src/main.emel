@@ -34,7 +34,7 @@ const USAGE: String = """
     cidery                      list the pipelines of this project
     cidery <name> [arguments]   run a pipeline
     cidery plan <name> [-v]     show what a pipeline would do, and with -v the commands
-    cidery init [path]          make the first pipelines, with the clone of Cidery at path
+    cidery init [path]          make the first pipelines, with the release of Cidery or a clone at path
 
   `cidery run <name>` runs a pipeline that has the name of a command.
   """
@@ -107,7 +107,7 @@ fn main() -> ExitCode {
             Some(pipeline) -> {
               building = || err.print_line("building the pipeline `#{name}`")
               handover <- Handover
-              path = Ready.executable(pipeline, directory, Ready.compilers(), building)
+              path = Ready.executable(pipeline, Ready.compilers(), building)
               reason = handover.become(path, args)
               err.print_line("error: cannot start `#{path}`: #{reason}")
               EXIT_FAILURE
@@ -124,7 +124,7 @@ fn main() -> ExitCode {
         }
       }
     })() escape {
-      CompileFailed(rendered:, ..) -> {
+      CompileFailed(rendered:) -> {
         err.print(rendered)
         EXIT_FAILURE
       }

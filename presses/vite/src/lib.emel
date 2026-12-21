@@ -3,7 +3,7 @@
 # What the site is written in is known to the plugins in its vite.config, such as the one of Zest, which
 # runs `emela build` by itself.
 
-import Std.Command
+import Cidery.Core.Command
 import Std.FileSystem.{FileSystem}
 import Std.Path
 

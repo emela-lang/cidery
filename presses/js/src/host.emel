@@ -1,8 +1,8 @@
 # JS hosts, which run an ES module. An exit code other than 0 is not a failure of the step: the code is
 # in the Output. The standard input of the program is empty.
 
-import Std.Command
-import Std.Command.{Output}
+import Cidery.Core.Command
+import Cidery.Core.Command.{Output}
 
 import Cidery.Core.Artifacts.{JsModule}
 import Cidery.Core.Progress.{file_name}
