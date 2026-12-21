@@ -33,8 +33,10 @@ bundler, from your PATH:
 | `BunBuild` | `BunBuildCli(program:, minify:, args:, reads:)` |
 | `Webpack`, with webpack-cli | `WebpackCli(program:, minify:, args:, reads:)` |
 
-`args` are added to the command line. `reads` are the files that the bundler reads because of them, such
-as the one of `--config`: without `reads`, it then always runs.
+`args` are added to the command line. `reads` is what the bundler reads because of them: files, such as
+`Contents("rolldown.config.mjs")` for the one of `--config`, and environment variables, such as
+`Variable("MODE")`. Without the files, it then always runs. Both are of `Cidery.Core.Options`.
+`NODE_ENV`, `NODE_OPTIONS` and `NODE_PATH` are always looked at.
 
 For another bundler, write a handler of `Bundler` with `bundle_with`. It has to find packages in
 `node_modules`. Rollup does so only with a plugin: without it, it leaves the import in the bundle and

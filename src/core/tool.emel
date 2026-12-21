@@ -1,9 +1,22 @@
 # Runs the tool of a step, for handlers written as "start this program and look at the exit code".
 
 import Std.Bytes.{Bytes}
-import Std.Command.{Command, Request, Output, ProgramNotFound, OutputTooLarge, CommandFailure}
+import Std.Command.{
+  Command,
+  CommandFailure,
+  Output,
+  OutputTooLarge,
+  ProgramNotFound,
+  Request,
+  Set,
+  Unset,
+}
+import Std.Env.{Env}
+import Std.FileSystem.{FileSystem}
 
-import Core.Workspace.{StepFailed}
+import Core.Machine.{Machine}
+import Core.Workspace
+import Core.Workspace.{StepFailed, Workspace}
 
 ## Runs `request` as the step `step`, and fails with what the tool wrote when it does not exit with
 ## code 0.
@@ -32,6 +45,61 @@ pub fn output(step: String, request: Request) -> Output fails StepFailed uses { 
       message: "cannot run `#{program}`: #{message}",
     )
   }
+}
+
+## A text that is another one for another version or another build of the tool that `request` starts. The
+## same tool has the same one on another machine. None if its file cannot be read.
+##
+## Both what is in its file and what it says about itself are in it. A file does not tell the version
+## when it is a shim (mise, aqua), which starts another program. `--version` does not tell builds
+## apart, such as two of the same version in Nix.
+pub fn identity(step: String, request: Request) -> Option[String]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  # Whatever it answers, as some tools do on standard error, or with a message about the option.
+  answer = output(step, Request(args: ["--version"], ..request))
+  contents(step, request).map(|contents| Workspace.digest([contents, "#{answer}"]))
+}
+
+## The SHA-256 of the file that `request` starts. It is kept with the stamp of the file, so that a tool
+## of 100 MB is not read each time.
+fn contents(step: String, request: Request) -> Option[String]
+  fails StepFailed
+  uses { Env, FileSystem, Machine, Workspace } {
+  fs <- FileSystem
+  machine <- Machine
+  ws <- Workspace
+  machine.find(request.program, request.dir.or("."), search_path(request)) match {
+    None -> None
+    Some(path) -> {
+      stamp = machine.stamp(path)
+      memo = ws.machine_file(step, path)
+      text = fs.read_text(memo) escape { _ -> "" }
+      text.split("\n") match {
+        [of, at, known] where of == path && at == stamp && stamp != "" -> Some(known)
+        _ -> {
+          found = machine.sha256(path)
+          found.map(|sha256| {
+            fs.write_text(memo, [path, stamp, sha256].join("\n")) escape { _ -> () }
+          })
+          found
+        }
+      }
+    }
+  }
+}
+
+## The PATH that the program of `request` is looked up in.
+fn search_path(request: Request) -> String uses { Env } {
+  env <- Env
+  inherited = if request.inherit_env { env.get("PATH") } else { None }
+  request.env.fold(inherited, |path, change| {
+    change match {
+      Set(name: "PATH", value:) -> Some(value)
+      Unset(name: "PATH")       -> None
+      _                         -> path
+    }
+  }).or("")
 }
 
 ## Standard error, or standard output for a tool that reports there.

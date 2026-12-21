@@ -8,7 +8,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Path
 
 import Core.Artifacts.{Executable}
-import Core.Options.{Options, with_options}
+import Core.Options.{Options, Reading, Variable}
 import Core.Runner.{Runner}
 import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
@@ -37,14 +37,36 @@ pub effect CCompile {
   suspend fn reads(unit: CUnit) -> List[String] fails StepFailed
 }
 
+## The environment variables that change what a C compiler makes: those of gcc and clang, of the tools
+## of Apple, and of the wrapper that Nix puts around either.
+pub const VARIABLES: List[Reading] = [
+  "CPATH",
+  "C_INCLUDE_PATH",
+  "LIBRARY_PATH",
+  "COMPILER_PATH",
+  "GCC_EXEC_PREFIX",
+  "LD_RUN_PATH",
+  "SOURCE_DATE_EPOCH",
+  "SDKROOT",
+  "DEVELOPER_DIR",
+  "MACOSX_DEPLOYMENT_TARGET",
+  "NIX_CFLAGS_COMPILE",
+  "NIX_CFLAGS_COMPILE_BEFORE",
+  "NIX_CFLAGS_LINK",
+  "NIX_LDFLAGS",
+  "NIX_LDFLAGS_BEFORE",
+  "NIX_HARDENING_ENABLE",
+].map(|name| Variable(name:))
+
 ## `cc` from PATH.
 pub layer Cc { CcCli(program: "cc", args: [], reads: []) }
 
 ## Runs a C compiler with the command line of cc (cc, clang, gcc, `zig cc` through a script).
 ## `program` is its name on PATH or its path, and `args` come after the sources and the libraries,
-## where they take precedence. `reads` are the files that it reads because of `args` (Cidery.Core.Options).
-pub handler CcCli(program: String, args: List[String], reads: List[String]): CCompile {
-  init(program: String, args: List[String], reads: List[String]) { Self(program:, args:, reads:) }
+## where they take precedence. `reads` is what it reads because of `args` (Cidery.Core.Options), besides
+## VARIABLES.
+pub handler CcCli(program: String, args: List[String], reads: List[Reading]): CCompile {
+  init(program: String, args: List[String], reads: List[Reading]) { Self(program:, args:, reads:) }
 
   suspend fn executable(unit, resume) {
     ws <- Workspace
@@ -58,9 +80,8 @@ pub handler CcCli(program: String, args: List[String], reads: List[String]): CCo
     }
     # The unit under the name of its first source, which is what the compiler of Emela has made.
     main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
-    options = Options(args: self.args, reads: self.reads, defaults: [])
-    main = with_options("cc", main, dir, options)
-    file = runner.make("cc", request, [main], Path.join(dir, unit.executable))
+    options = Options(args: self.args, reads: VARIABLES.append(self.reads), defaults: [])
+    file = runner.make("cc", request, [main], options, Path.join(dir, unit.executable))
     resume(Executable(file:))
   }
 

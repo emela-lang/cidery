@@ -40,6 +40,8 @@ pub effect Workspace {
   ## `key` give the same directory, so `key` holds everything that tells two runs of a step apart.
   ## The files of an earlier run are still in it.
   suspend fn output(step: String, key: List[String]) -> String fails StepFailed
+  ## The path of a file for what `step` knows about `name`, and that is only true on this machine.
+  suspend fn machine_file(step: String, name: String) -> String fails StepFailed
 }
 
 ## Keeps the output of the steps under `root`.
@@ -53,15 +55,24 @@ pub handler LocalWorkspace(root: String): Workspace {
   fn locate(file) { file.path }
 
   suspend fn output(step, key, resume) {
-    fs <- FileSystem
-    dir = explicit(Path.join(self.root, "#{step}-#{digest(key)}"))
-    fs.create_directory(dir) escape {
-      FileAccessDenied(path:) -> fail StepFailed(step:, message: "cannot write to `#{path}`")
-      NotADirectory(path:)    -> fail StepFailed(step:, message: "`#{path}` is not a directory")
-      FileSystemFailure(message:, ..) -> fail StepFailed(step:, message:)
-    }
-    resume(dir)
+    resume(directory(step, Path.join(self.root, "#{step}-#{digest(key)}")))
   }
+
+  suspend fn machine_file(step, name, resume) {
+    resume(Path.join(directory(step, Path.join(self.root, "local")), digest([name])))
+  }
+}
+
+## Makes the directory `path`.
+fn directory(step: String, path: String) -> String fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  dir = explicit(path)
+  fs.create_directory(dir) escape {
+    FileAccessDenied(path:) -> fail StepFailed(step:, message: "cannot write to `#{path}`")
+    NotADirectory(path:)    -> fail StepFailed(step:, message: "`#{path}` is not a directory")
+    FileSystemFailure(message:, ..) -> fail StepFailed(step:, message:)
+  }
+  dir
 }
 
 ## The text file at `path`, which tells by its contents whether it has changed. For

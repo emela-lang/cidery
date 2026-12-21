@@ -179,9 +179,7 @@ cidery native
 
 It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
 Cidery or of a press, its `Pome.toml` or its `Pome.lock` has changed, or a header that its C files
-include, or the version of `emela` or `cc`. Otherwise the executable starts without the compiler. An
-`emela` that was built from changed sources without a commit may have the same version: delete
-`.cidery` after that.
+include, or `emela` or `cc` itself. Otherwise the executable starts without the compiler.
 
 ## Tools
 
@@ -200,8 +198,10 @@ mise install
 mise exec -- cidery bundle    # or `cidery bundle`, in a shell with `mise activate`
 ```
 
-Cidery asks a tool for its version before it takes an old result, so another version makes the file
-again, however it was installed.
+Cidery looks at a tool before it takes an old result: at the contents of the file that starts, and at
+its answer to `--version`. So another version makes the file again, however it was installed. The
+shims of mise are the same file for every version, and `--version` tells them apart. Two builds of the
+same version, as Nix may have, differ in the file.
 
 ## Plan
 
@@ -212,7 +212,7 @@ The file of the pipeline is the same:
 $ cidery plan both
 app
 ├─ = main.mjs        emela        unchanged, js, from 1 file
-│  └─ ~ bundle.mjs   bun          changed
+│  └─ ~ bundle.mjs   bun          changed: tool bun
 └─ = main.c          emela        unchanged, native, from 1 file
    └─ + main         cc           new
 ```
@@ -285,8 +285,18 @@ See `examples/protobuf`, which has its tools in a `mise.toml`.
 
 ## What runs again
 
-`cc` and `bundle` do not run when their input, their command line and the version of the tool
-(`--version`) are the same as the last time. The compiler always runs, and gives a digest of what it
+`cc` and `bundle` do not run when all of this is the same as the last time. A plan names what is not:
+
+| | |
+|---|---|
+| `input` | What the step before made |
+| `command` | The command line |
+| `tool` | The program: its file, and its `--version` |
+| `platform` | The operating system and the processor |
+| `env` | The environment variables that the press names, such as `SDKROOT` and `NIX_LDFLAGS` for `cc` |
+| `file` | The files in `reads`, below |
+
+The compiler always runs, and gives a digest of what it
 wrote; a change of the source that does not change the output, such as a comment, stops there.
 
 - For C, `cc` is asked which files it reads (`cc -MM`), when the compiler does not tell: a program of
@@ -298,19 +308,43 @@ wrote; a change of the source that does not change the output, such as a comment
   `js_file`
 - A step whose `args` have `--config` or name a file always runs, because that file may read others. So
   does one of a tool that finds such a file by itself, as webpack does. With `reads`, which are all of
-  these files, it runs when one of them has changed:
+  these files, it runs when one of them has changed. `Variable("NAME")` in `reads` is an environment
+  variable that such a file reads:
 
   ```emela
   RolldownCli(
     program: "rolldown",
     minify: True,
     args: ["--config", "rolldown.config.mjs"],
-    reads: ["rolldown.config.mjs"],
+    reads: [Contents("rolldown.config.mjs"), Variable("MODE")],
   )
   ```
+
+  `Contents` and `Variable` are of `Cidery.Core.Options`
+- An environment variable that nobody names is not looked at, and neither is what a tool starts in
+  turn, such as the `node` that runs a bundler
 - The system headers and the libraries are not looked at, nor are the `tsconfig.json` and the
   `package.json` that a bundler finds by itself, or a change made by hand in `.cidery`. Delete
   `.cidery` after those
+
+## Keeping `.cidery` in CI
+
+`.cidery` can go to another machine, and what is in it is used there if the table above is the same.
+Leave out `.cidery/local`: it has the digests of the tools of one machine, and is made again.
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: |
+      .cidery/*
+      !.cidery/local
+    key: cidery-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+    restore-keys: cidery-${{ runner.os }}-${{ runner.arch }}-
+```
+
+A program with C files of its own is compiled again when the project is in another directory, because
+the command line has their absolute paths. Take a `.cidery` only from where you would take an
+executable: nothing checks that its files are what the tools made.
 
 ## Writing a press
 
@@ -325,7 +359,7 @@ turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
-| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. For options of the pipeline, pass one through `with_options` of `Cidery.Core.Options` |
+| `make(step, request, inputs, options, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. `options` (`Cidery.Core.Options`) has the options of the pipeline and the environment variables that change what the tool makes, or is `NO_OPTIONS` |
 | `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |

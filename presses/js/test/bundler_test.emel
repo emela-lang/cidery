@@ -5,6 +5,7 @@ import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundl
 import Cidery.Core.Artifacts.{JsModule}
 import Cidery.Core.Runner.{Runner}
 import Modules.{js_file}
+import Cidery.Core.Options.{Contents, Reading}
 import Cidery.Core.Testing.{Seen, exited, observe}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
@@ -69,7 +70,7 @@ fn what_the_bundler_wrote_is_the_failure() {
 }
 
 ## How often esbuild runs, of two times, on a program that does not change.
-fn runs(args: List[String], reads: List[String]) -> Int {
+fn runs(args: List[String], reads: List[Reading]) -> Int {
   files = [("./in/main.mjs", ""), ("options.json", "1")]
   observe([], files, [], || {
     with EsbuildCli(program: "esbuild", minify: True, args:, reads:) {
@@ -90,5 +91,5 @@ fn runs(args: List[String], reads: List[String]) -> Int {
 fn a_file_in_the_options_is_looked_at_when_reads_has_it() {
   assert runs(["--sourcemap"], []) == 1
   assert runs(["--tsconfig=options.json"], []) == 2
-  assert runs(["--tsconfig=options.json"], ["options.json"]) == 1
+  assert runs(["--tsconfig=options.json"], [Contents("options.json")]) == 1
 }

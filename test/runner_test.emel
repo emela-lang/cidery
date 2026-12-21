@@ -11,7 +11,8 @@ import Std.State.{State}
 import Blush.{Plain}
 import Core.Progress.{Silent}
 import Core.Runner.{RunOrPlan, Runner}
-import Core.Testing.{Arguments, Stopped}
+import Core.Options.{NO_OPTIONS, Options, Variable}
+import Core.Testing.{Arguments, Installed, Stopped, Variables}
 import Core.Plan.{Node}
 import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
 
@@ -53,6 +54,19 @@ fn observe(
 ## Makes `o/x` with `arg`, out of an input with the identity `id`.
 fn make(args: List[String], version: String, arg: String, id: Option[String]) -> ()
   uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  make_on("1", [], args, version, arg, id)
+}
+
+## `make` with the `build` of the tool that is installed, and with the environment variables `env`.
+fn make_on(
+  build: String,
+  env: List[(String, String)],
+  args: List[String],
+  version: String,
+  arg: String,
+  id: Option[String],
+) -> ()
+  uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
   with (
     TestStdout,
     Arguments(list: args),
@@ -60,6 +74,8 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     Stopped,
     Silent,
     Maker(version:),
+    Installed(build:),
+    Variables(list: env),
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
     RunOrPlan,
@@ -67,7 +83,8 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     ws <- Workspace
     runner <- Runner
     request = Command.new("tool", [arg, "./o/x"])
-    (|| { _ = runner.make("tool", request, [ws.made("in", id)], "./o/x") })() escape {
+    options = Options(reads: [Variable("X")], ..NO_OPTIONS)
+    (|| { _ = runner.make("tool", request, [ws.made("in", id)], options, "./o/x") })() escape {
       StepFailed(..) -> ()
     }
   }
@@ -108,6 +125,36 @@ fn another_version_of_the_tool_makes_it_again() {
 }
 
 @test
+fn another_build_of_the_same_version_makes_it_again() {
+  again = |other: String| {
+    observe([|| build("a", Some("1")), || make_on(other, [], [], "1", "a", Some("1"))])
+  }
+  (ran, _) = again("1")
+  assert ran.length() == 1
+  (ran, _) = again("2")
+  assert ran.length() == 2
+}
+
+@test
+fn a_variable_that_the_tool_reads_makes_it_again() {
+  again = |env: List[(String, String)]| {
+    observe([|| build("a", Some("1")), || make_on("1", env, [], "1", "a", Some("1"))])
+  }
+  (ran, _) = again([("X", "2")])
+  assert ran.length() == 2
+  (ran, _) = again([("Y", "2")])
+  assert ran.length() == 1
+}
+
+@test
+fn a_plan_names_what_has_changed() {
+  (_, text) = observe(
+    [|| build("a", Some("1")), || make_on("2", [("X", "2")], ["plan"], "1", "b", Some("1"))],
+  )
+  assert text == "~ x   tool         changed: command, tool tool, env X\n"
+}
+
+@test
 fn an_unknown_input_is_always_made() {
   (ran, _) = observe([|| build("a", None), || build("a", None)])
   assert ran.length() == 2
@@ -140,7 +187,7 @@ fn a_plan_tells_what_a_run_would_do() {
   )
   assert ran == ["a ./o/x"]
   new = "+ x   tool         new\n"
-  assert text == "#{new}#{new}= x   tool         unchanged\n~ x   tool         changed\n"
+  assert text == "#{new}#{new}= x   tool         unchanged\n~ x   tool         changed: input in\n"
 }
 
 @test
@@ -167,6 +214,8 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
           Stopped,
           Silent,
           Maker(version: "1"),
+          Installed(build: "1"),
+          Variables(list: []),
           LocalWorkspace(root: "o"),
         ) {
           with Queue[Node](capacity: 10), RunOrPlan {

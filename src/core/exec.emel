@@ -4,6 +4,7 @@ import Std.Command
 import Std.Command.{Output}
 
 import Core.Artifacts.{Executable}
+import Core.Options.{NO_OPTIONS}
 import Core.Progress.{file_name}
 import Core.Runner.{Runner}
 import Core.Workspace.{StepFailed, Workspace}
@@ -28,5 +29,5 @@ pub fn install_as(program: Executable, path: String) -> Executable
   out = ws.locate(ws.file(path))
   # `install` makes a new file. macOS kills a program whose file was written over.
   request = Command.new("install", ["-m", "755", ws.locate(program.file), out])
-  Executable(file: runner.make("install", request, [program.file], out))
+  Executable(file: runner.make("install", request, [program.file], NO_OPTIONS, out))
 }
