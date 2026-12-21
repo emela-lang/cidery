@@ -142,8 +142,10 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       progress <- Progress
       # A tool that fails may leave half a file, which must not look finished.
       forget(step, out)
+      if options.must_write { remove_file(step, out) }
       make_parent(step, out)
       spent = work(step, request, from, out)
+      if options.must_write { expect_file(step, from, out) }
       remember(step, out, key)
       progress.step(Done, file_name(out), names(from), step, spent)
     }
@@ -359,6 +361,26 @@ fn forget(step: String, out: String) -> () fails StepFailed uses { FileSystem } 
     fs.remove(key_file(out)) escape {
       _ -> fail StepFailed(step:, message: "cannot remove `#{key_file(out)}`")
     }
+  }
+}
+
+## Fails if the program has not made `out`.
+fn expect_file(step: String, from: List[String], out: String) -> ()
+  fails StepFailed
+  uses { FileSystem, Progress } {
+  fs <- FileSystem
+  if !fs.exists(out) {
+    progress <- Progress
+    progress.step(Broken, file_name(out), names(from), step, "")
+    fail StepFailed(step:, message: "it ended well, but did not make `#{out}`")
+  }
+}
+
+## Removes the file `out` if it is there.
+fn remove_file(step: String, out: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  if fs.exists(out) && !fs.is_directory(out) {
+    fs.remove(out) escape { _ -> fail StepFailed(step:, message: "cannot remove `#{out}`") }
   }
 }
 

@@ -44,10 +44,12 @@ has a file for each target, for another bundler and for tests.
 - When Cidery does not know all that a step reads, the step runs. An old result is worse than a slow
   one. [What runs again](#what-runs-again) has the few cases where this does not hold
 
-A step takes something that a step before it made, or makes something for the next one. What does
-neither is not for Cidery:
+A step takes something that a step before it made, or makes something for the next one. Any tool that
+does so can be a step, [with a press or without one](#a-tool-without-a-press). What does neither is not
+for Cidery:
 
-- Steps of any shell command, and tasks that depend on each other by name. The tasks of
+- Commands that make nothing and take nothing, lines for a shell, and tasks that depend on each other by
+  name. The tasks of
   [mise](https://mise.jdx.dev) or [just](https://just.systems) do that, and can call `cidery`
 - Getting tools and choosing their versions. See [Tools](#tools)
 - Environment variables and `.env` files
@@ -125,6 +127,42 @@ Cidery.Core, which knows no language and no tool
 ```
 
 `Cidery.Core` has the steps that need no tool: `exec`, `install_as`, `write_to`, `show`, `show_path`.
+
+## A tool without a press
+
+`tool` of `Cidery.Core.CommandLine` makes a step out of a command line:
+
+```emela
+type Archive(file: File)
+
+impl Archive: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+fn tar(files: Sources) -> Archive fails StepFailed uses { Runner, Workspace } {
+  args = [Text("-cf"), Out, input(files)]
+  tool("tar", args, "app.tar", Unknown, |file| Archive(file:))
+}
+
+fn main() {
+  with Local { sources("app/src") |> tar |> show_path }
+}
+```
+
+- `sources` starts with a file or a directory of the project
+- `input` is the path of what a step before it made. The step depends on it because it is on the command
+  line, so there is no list of inputs to keep in step with it
+- `Out` is where the tool has to write. The place is in `.cidery`, and Cidery chooses it. Without `Out`
+  the tool does not start, and a tool that makes no file there has failed
+- `Joined([Text("--outfile="), Out])` is one word. No shell reads any of them
+- `Unknown` says that the tool may read other files, so the step always runs, and so do the ones after
+  it. `Only(reads: [])` says that it reads nothing besides its inputs, and `Only(reads:
+  [Contents("tool.config")])` names what else, as in [What runs again](#what-runs-again). Then it runs
+  only when one of them has changed. Nothing checks this, so say it only of a tool that you know
+- The result has the type that you give it, so the steps after it are checked as those of a press are
+
+It is for a tool that makes one file. When a pipeline should not change with the tool, or others need
+the step, [write a press](#writing-a-press). See `examples/pipelines/src/archive.emel`.
 
 ## Start
 

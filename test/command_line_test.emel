@@ -1,0 +1,232 @@
+# A step out of a command line: what it starts, when it runs again, and what it refuses.
+
+import Std.Bytes
+import Std.Command.{Command, Exited, Output}
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
+import Std.Process.{StdoutText, TestStdout}
+import Std.Queue.{Queue}
+import Std.State.{State}
+
+import Blush.{Plain}
+
+import Core.Artifacts.{Artifact}
+import Core.CommandLine.{Arg, Joined, Only, Out, Reads, Text, Unknown, input, sources, tool}
+import Core.Machine.{Machine}
+import Core.Options.{Contents}
+import Core.Plan.{Node}
+import Core.Progress.{Silent}
+import Core.Runner.{RunOrPlan, Runner}
+import Core.Testing.{Arguments, Installed, Stopped, Variables}
+import Core.Workspace.{File, LocalWorkspace, StepFailed, Workspace}
+
+type Made(file: File)
+
+impl Made: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+## A tool that writes to the path after `-o ` or `--out=`, and to nothing without one. It records its
+## command line, with `OUT` for that path. With `lazy` it writes only the first time.
+handler Writer(lazy: Bool): Command {
+  init(lazy: Bool) { Self(lazy:) }
+
+  suspend fn run(request, resume) {
+    st <- State[List[String]]
+    fs <- FileSystem
+    if request.args != ["--version"] {
+      (before, out) = split([request.program, ..request.args].join(" "))
+      again = st.get() != []
+      st.update(|ran| ran.append(["#{before}OUT"]))
+      if out != "" && !(self.lazy && again) {
+        fs.write_text(out, "made") escape { _ -> panic("cannot write #{out}") }
+      }
+    }
+    nothing = Bytes.encode_utf8("")
+    resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
+  }
+}
+
+## What is before the path to write, and the path, which is the last word.
+fn split(line: String) -> (String, String) {
+  ["-o ", "--out="].find(|flag| line.contains(flag)) match {
+    Some(flag) -> {
+      parts = line.split(flag)
+      ("#{parts.head().or("")}#{flag}", parts.last().or(""))
+    }
+    None -> (line, "")
+  }
+}
+
+const FILES: List[(String, String)] = [("in.txt", "1"), ("tool.config", "1"), ("d/a", "1")]
+
+## Runs `body` twice, with another text in the file `change` in between. Gives what ran, what was
+## printed, and the messages of the steps that failed.
+fn twice(
+  args: List[String],
+  change: Option[String],
+  body: fn() -> Made fails StepFailed uses { Async, FileSystem, Machine, Runner, Workspace },
+) -> (List[String], String, List[String]) {
+  twice_with(False, args, change, body)
+}
+
+fn twice_with(
+  lazy: Bool,
+  args: List[String],
+  change: Option[String],
+  body: fn() -> Made fails StepFailed uses { Async, FileSystem, Machine, Runner, Workspace },
+) -> (List[String], String, List[String]) {
+  start = TestFiles(files: FILES, directories: [".", "d"])
+  (((failed, ran), printed), _) = State.run(start, || {
+    State.run(StdoutText(text: ""), || {
+      State.run([], || {
+        with TestFileSystem {
+          fs <- FileSystem
+          first = once(lazy, args, body)
+          change match {
+            Some(path) -> { fs.write_text(path, "2") escape { _ -> panic("cannot write") } }
+            None       -> ()
+          }
+          first.append(once(lazy, args, body))
+        }
+      })
+    })
+  })
+  (ran, printed.text, failed)
+}
+
+fn once(
+  lazy: Bool,
+  args: List[String],
+  body: fn() -> Made fails StepFailed uses { Async, FileSystem, Machine, Runner, Workspace },
+) -> List[String] uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  with (
+    TestStdout,
+    Arguments(list: args),
+    Plain,
+    Stopped,
+    Silent,
+    Writer(lazy:),
+    Installed(build: "1"),
+    Variables(list: []),
+    LocalWorkspace(root: "o"),
+    Queue[Node](capacity: 10),
+    RunOrPlan,
+  ) {
+    (|| {
+      _ = body()
+      []
+    })() escape { StepFailed(message:, ..) -> [message] }
+  }
+}
+
+fn step(path: String, args: List[Arg], reads: Reads) -> Made
+  fails StepFailed
+  uses { FileSystem, Machine, Runner, Workspace } {
+  from = sources(path)
+  tool("tool", List.flatten([[input(from)], args, [Text("-o"), Out]]), "x", reads, |file| {
+    Made(file:)
+  })
+}
+
+@test
+fn a_step_whose_reads_are_unknown_always_runs() {
+  (ran, _, failed) = twice([], None, || step("in.txt", [], Unknown))
+  assert ran == ["tool ./in.txt -o OUT", "tool ./in.txt -o OUT"]
+  assert failed == []
+}
+
+@test
+fn without_an_input_it_always_runs_as_well() {
+  (ran, _, _) = twice([], None, || {
+    tool("tool", [Text("-o"), Out], "x", Unknown, |file| Made(file:))
+  })
+  assert ran.length() == 2
+}
+
+@test
+fn with_all_its_reads_it_runs_when_an_input_has_changed() {
+  count = |path: String, change: Option[String]| {
+    (ran, _, failed) = twice([], change, || step(path, [], Only(reads: [])))
+    assert failed == []
+    ran.length()
+  }
+  assert count("in.txt", None) == 1
+  assert count("in.txt", Some("tool.config")) == 1
+  assert count("in.txt", Some("in.txt")) == 2
+  assert count("d", None) == 1
+  assert count("d", Some("d/a")) == 2
+}
+
+@test
+fn a_file_in_a_text_has_to_be_in_reads() {
+  config = [Joined([Text("--config="), Text("tool.config")])]
+  (ran, _, _) = twice([], None, || step("in.txt", config, Only(reads: [])))
+  assert ran.length() == 2
+  reads = Only(reads: [Contents("tool.config")])
+  (ran, _, _) = twice([], None, || step("in.txt", config, reads))
+  assert ran.length() == 1
+  (ran, _, _) = twice([], Some("tool.config"), || step("in.txt", config, reads))
+  assert ran.length() == 2
+}
+
+@test
+fn a_joined_word_is_one_word_and_its_input_counts() {
+  (ran, _, failed) = twice([], Some("in.txt"), || {
+    from = sources("in.txt")
+    args = [Joined([Text("--in="), input(from)]), Joined([Text("--out="), Out])]
+    tool("./bin/tool", args, "x", Only(reads: []), |file| Made(file:))
+  })
+  line = "./bin/tool --in=./in.txt --out=OUT"
+  assert ran == [line, line]
+  assert failed == []
+}
+
+@test
+fn a_plan_starts_nothing() {
+  (ran, printed, failed) = twice(["plan"], None, || step("in.txt", [], Unknown))
+  assert ran == []
+  assert failed == []
+  assert printed.contains("in.txt") && printed.contains("+ x")
+}
+
+@test
+fn without_out_it_does_not_start() {
+  (ran, _, failed) = twice([], None, || tool("tool", [], "x", Unknown, |file| Made(file:)))
+  assert ran == []
+  assert failed.length() == 2
+  assert failed.all(|message| message.contains("put `Out` in its arguments"))
+}
+
+@test
+fn the_file_to_make_stays_in_its_directory() {
+  ["", "/x", "../x", "a/../../x", "."].each(|out| {
+    (ran, _, failed) = twice([], None, || {
+      tool("tool", [Text("-o"), Out], out, Unknown, |file| Made(file:))
+    })
+    assert ran == []
+    assert failed.length() == 2
+  })
+}
+
+@test
+fn a_tool_that_makes_nothing_has_failed() {
+  (_, _, failed) = twice([], None, || {
+    tool("tool", [Text("--to"), Out], "x", Only(reads: []), |file| Made(file:))
+  })
+  assert failed.length() == 2
+  assert failed.all(|message| message.contains("did not make"))
+}
+
+@test
+fn an_old_file_is_not_taken_for_a_new_one() {
+  (ran, _, failed) = twice_with(True, [], Some("in.txt"), || step("in.txt", [], Only(reads: [])))
+  assert ran.length() == 2
+  assert failed.length() == 1
+}
+
+@test
+fn sources_have_to_be_there() {
+  (ran, _, failed) = twice([], None, || step("none", [], Unknown))
+  assert ran == []
+  assert failed == ["there is nothing at `none`", "there is nothing at `none`"]
+}

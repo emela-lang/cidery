@@ -1,0 +1,124 @@
+# A step for any tool, out of its command line, for a tool that has no press:
+#
+#     tool("tar", [Text("-cf"), Out, input(app)], "app.tar", Unknown, |file| Archive(file:))
+#
+# What the tool takes and makes is in the command line itself, so neither can be left out by accident.
+# What else it reads is `Unknown` until the pipeline says so, and then the step always runs.
+
+import Std.Command
+import Std.FileSystem.{FileSystem}
+import Std.Path
+
+import Core.Artifacts.{Artifact}
+import Core.Machine.{Machine}
+import Core.Options.{NO_OPTIONS, Options, Reading}
+import Core.Progress.{file_name}
+import Core.Runner.{Runner}
+import Core.Workspace
+import Core.Workspace.{File, StepFailed, Workspace}
+
+## A word of a command line. No shell reads it, so a space or a `$` in it is only that.
+pub enum Arg {
+  Text(text: String)
+  ## The path of what a step before it made. `input` makes one.
+  In(file: File)
+  ## The path that the tool has to write to.
+  Out
+  ## One word made of others, such as `Joined([Text("--outfile="), Out])`.
+  Joined(args: List[Arg])
+}
+
+## What a tool reads besides the `input`s on its command line.
+pub enum Reads {
+  ## Nobody has said, so the step always runs, and so do the ones after it.
+  Unknown
+  ## `reads`, and nothing else: the step runs when one of them, an input, the command line or the tool
+  ## has changed. Nothing checks that this is all, so a file that is left out gives an old result.
+  Only(reads: List[Reading])
+}
+
+## Files of the project that no press has a type for. Only `sources` makes one.
+pub opaque type Sources(file: File)
+
+impl Sources: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+## Where a pipeline starts: the file or the directory at `path`. In a directory all the files count,
+## hidden ones as well.
+pub fn sources(path: String) -> Sources
+  fails StepFailed
+  uses { FileSystem, Machine, Runner, Workspace } {
+  runner <- Runner
+  file = Workspace.file_or_directory("sources", path)
+  runner.start(file)
+  Sources(file:)
+}
+
+## The path of `artifact` on a command line, which is then an input of the step.
+pub fn input[A: Artifact](artifact: A) -> Arg {
+  In(file: Artifact.file(artifact))
+}
+
+## Runs `program`, a name on PATH or a path, with `args`, in the working directory. It has to make the
+## file `out`, a name such as `app.css`, at the path that takes the place of `Out`. `artifact` gives it
+## its type.
+pub fn tool[A](
+  program: String,
+  args: List[Arg],
+  out: String,
+  reads: Reads,
+  artifact: fn(File) -> A,
+) -> A fails StepFailed uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  step = file_name(program)
+  parts = args.flat_map(flat)
+  if !parts.any(is_out) {
+    fail StepFailed(step:, message: "nothing tells it where to write: put `Out` in its arguments")
+  }
+  if out.starts_with("/") || out.split("/").any(|part| ["", ".", ".."].any(|bad| part == bad)) {
+    fail StepFailed(step:, message: "`#{out}` is not the name of a file to make, such as `app.css`")
+  }
+  words = |path: String| args.map(|arg| word(arg, path, |file| ws.locate(file)))
+  path = Path.join(ws.output(step, [program, ..words(out)]), out)
+  inputs = parts.filter_map(|part| {
+    part match {
+      In(file:) -> Some(file)
+      _         -> None
+    }
+  })
+  options = reads match {
+    Unknown -> Options(unknown: True, must_write: True, ..NO_OPTIONS)
+    Only(reads:) -> {
+      texts = args.map(|arg| word(arg, "", |_| ""))
+      Options(args: texts, reads:, must_write: True, ..NO_OPTIONS)
+    }
+  }
+  artifact(runner.make(step, Command.new(program, words(path)), inputs, options, path))
+}
+
+## `arg` without the ones that are `Joined`.
+fn flat(arg: Arg) -> List[Arg] {
+  arg match {
+    Joined(args:) -> args.flat_map(flat)
+    _             -> [arg]
+  }
+}
+
+fn is_out(arg: Arg) -> Bool {
+  arg match {
+    Out -> True
+    _   -> False
+  }
+}
+
+## `arg` with `out` in place of `Out`.
+fn word(arg: Arg, out: String, locate: fn(File) -> String) -> String {
+  arg match {
+    Text(text:)   -> text
+    In(file:)     -> locate(file)
+    Out           -> out
+    Joined(args:) -> args.map(|arg| word(arg, out, locate)).join("")
+  }
+}
