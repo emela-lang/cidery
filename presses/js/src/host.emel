@@ -1,4 +1,5 @@
-# The role of a JS host, which runs an ES module, and the hosts that fill it.
+# JS hosts, which run an ES module. An exit code other than 0 is not a failure of the step: the code is
+# in the Output. The standard input of the program is empty.
 
 import Std.Command
 import Std.Command.{Output}
@@ -8,35 +9,32 @@ import Cidery.Core.Progress.{file_name}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
-## the step: the code is in the Output. Its standard input is empty.
-pub fn run_js(entry: JsModule, args: List[String]) -> Output fails StepFailed uses { JsHost } {
-  host <- JsHost
-  host.run(entry, args)
+pub fn node(entry: JsModule, args: List[String]) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  run_js("node", [], entry, args)
 }
 
-pub effect JsHost {
-  suspend fn run(entry: JsModule, args: List[String]) -> Output fails StepFailed
+pub fn bun(entry: JsModule, args: List[String]) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  run_js("bun", [], entry, args)
 }
 
-## `node` from PATH.
-pub layer Node { HostCli(program: "node", flags: []) }
+## Allows the program everything, as the other hosts do.
+pub fn deno(entry: JsModule, args: List[String]) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  run_js("deno", ["run", "-A"], entry, args)
+}
 
-## `bun` from PATH.
-pub layer Bun { HostCli(program: "bun", flags: []) }
-
-## `deno` from PATH. It allows the program everything, as the other hosts do.
-pub layer Deno { HostCli(program: "deno", flags: ["run", "-A"]) }
-
-## Runs `program` with `flags`, the path of the module and the arguments.
-pub handler HostCli(program: String, flags: List[String]): JsHost {
-  init(program: String, flags: List[String]) { Self(program:, flags:) }
-
-  suspend fn run(entry, args, resume) {
-    ws <- Workspace
-    runner <- Runner
-    path = ws.locate(entry.file)
-    request = Command.new(self.program, List.flatten([self.flags, [path], args]))
-    resume(runner.run(self.program, request, entry.file, [file_name(path), ..args].join(" ")))
-  }
+## Runs `program` with `flags`, the path of the module and `args`.
+pub fn run_js(program: String, flags: List[String], entry: JsModule, args: List[String]) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  path = ws.locate(entry.file)
+  request = Command.new(program, List.flatten([flags, [path], args]))
+  runner.run(program, request, entry.file, [file_name(path), ..args].join(" "))
 }

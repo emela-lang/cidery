@@ -1,4 +1,4 @@
-import CCompile.{CUnit, CcCli, cc}
+import CCompile.{CC_OPTIONS, CUnit, CcOptions, cc_with}
 import Std.FileSystem.{FileSystem}
 import Core.Testing.{exited, observe}
 import Core.Workspace.{StepFailed, Workspace}
@@ -16,13 +16,12 @@ fn commands(id: Option[String], change: fn() -> () uses { FileSystem }) -> List[
       libs: ["-lm"],
       executable: "main",
     )
-    with CcCli(program: "cc", args: ["-g"], reads: []) {
-      (|| {
-        _ = cc(unit)
-        change()
-        ws.locate(cc(unit).file)
-      })() escape { StepFailed(message:, ..) -> message }
-    }
+    options = CcOptions(args: ["-g"], ..CC_OPTIONS)
+    (|| {
+      cc_with(unit, options)
+      change()
+      ws.locate(cc_with(unit, options).file)
+    })() escape { StepFailed(message:, ..) -> message }
   }).commands
 }
 

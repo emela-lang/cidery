@@ -2,7 +2,6 @@
 
 import Std.Bytes
 import Std.Clock.{Clock}
-import Std.Command
 import Std.Command.{Command, Exited, Output, Request}
 import Std.Env.{Env}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
@@ -16,7 +15,7 @@ import Blush.{Ink, Plain}
 import Core.Machine.{Machine}
 import Core.Plan.{Node}
 import Core.Progress.{Progress, Silent}
-import Core.Runner.{RunOrPlan, Runner}
+import Core.Runner.{Outputs, RunOrPlan, Runner}
 import Core.Workspace.{LocalWorkspace, Workspace}
 
 ## What a pipeline did. `commands` are the command lines, in order.
@@ -24,8 +23,7 @@ pub type Seen(result: String, commands: List[String], printed: String) derive Eq
 
 ## Runs `body` with `answers`, the name of each program and how it ends, in place of the programs, on
 ## the files `files`, which are paths and texts. A program without an answer ends with exit code 0
-## and prints nothing. One that ends with exit code 0 makes an empty file at each path below `out` that
-## ends an argument, if there is nothing yet. With `args` `["plan"]` it is a plan.
+## and prints nothing. A file that a step looks for after its program is there, and empty. With `args` `["plan"]` it is a plan.
 pub fn observe(
   args: List[String],
   files: List[(String, String)],
@@ -52,6 +50,7 @@ pub fn observe(
             LocalWorkspace(root: "out"),
             Queue[Node](capacity: 100),
             RunOrPlan,
+            MadeByNobody,
           ) { body() }
         }
       })
@@ -112,25 +111,15 @@ handler Answering(answers: List[(String, Output)]): Command {
     st <- State[List[String]]
     st.update(|received| received.append([[request.program, ..request.args].join(" ")]))
     found = self.answers.find(|(program, _)| program == request.program)
-    output = found.map(|(_, output)| output).or(exited(0, "", ""))
-    if Command.success(output) { request.args.filter_map(path_below_out).each(make_empty_file) }
-    resume(output)
+    resume(found.map(|(_, output)| output).or(exited(0, "", "")))
   }
 }
 
-## The path below the directory of the Workspace of `observe` that ends `arg`, as in `--outfile=./out/x`. A
-## path from another directory, such as `../out/x`, is not one.
-fn path_below_out(arg: String) -> Option[String] {
-  arg.split("./out/") match {
-    [before, path] where path != "" && !before.ends_with(".") && !path.contains("\"") -> Some(
-      "./out/#{path}",
-    )
-    _ -> None
+## Puts an empty file where a program had to make one, so that the step is as good as made.
+handler MadeByNobody: Outputs {
+  suspend fn is_made(path, resume) {
+    fs <- FileSystem
+    if !fs.exists(path) { fs.write_text(path, "") escape { _ -> () } }
+    resume(True)
   }
-}
-
-## A place where no file can be made is left alone: the program is not a real one.
-fn make_empty_file(path: String) -> () uses { FileSystem } {
-  fs <- FileSystem
-  if !fs.exists(path) { fs.write_text(path, "") escape { _ -> () } }
 }

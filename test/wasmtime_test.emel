@@ -1,4 +1,4 @@
-import WasmHost.{WasmtimeCli, run_wasm}
+import Wasmtime.{WASMTIME_OPTIONS, WasmtimeOptions, wasmtime_with}
 import Core.Report
 import Core.Artifacts.{WasmComponent}
 import Core.Testing.{exited, observe}
@@ -7,12 +7,11 @@ import Core.Workspace.{StepFailed, Workspace}
 @test
 fn it_runs_the_program_with_its_arguments() {
   seen = observe([], [], [("wasmtime", exited(3, "", ""))], || {
-    with WasmtimeCli(program: "wasmtime", args: ["--flag"]) {
-      ws <- Workspace
-      entry = WasmComponent(file: ws.file("a.wasm"))
-      (|| "#{entry |> run_wasm(["x"]) |> Report.exit_code}")() escape {
-        StepFailed(message:, ..) -> message
-      }
+    ws <- Workspace
+    entry = WasmComponent(file: ws.file("a.wasm"))
+    options = WasmtimeOptions(flags: ["--flag"], ..WASMTIME_OPTIONS)
+    (|| "#{entry |> wasmtime_with(["x"], options) |> Report.exit_code}")() escape {
+      StepFailed(message:, ..) -> message
     }
   })
   assert seen.result == "3"

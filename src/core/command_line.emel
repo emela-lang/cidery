@@ -24,6 +24,10 @@ pub enum Arg {
   In(file: File)
   ## The path that the tool has to write to.
   Out
+  ## The directory of `Out`, for a tool that takes it and the name apart.
+  OutDir
+  ## The name of `Out` in `OutDir`.
+  OutName
   ## One word made of others, such as `Joined([Text("--outfile="), Out])`.
   Joined(args: List[Arg])
 }
@@ -70,9 +74,26 @@ pub fn tool[A](
   reads: Reads,
   artifact: fn(File) -> A,
 ) -> A fails StepFailed uses { Runner, Workspace } {
+  options = reads match {
+    Unknown      -> Options(unknown: True, ..NO_OPTIONS)
+    Only(reads:) -> Options(args: args.map(|arg| word(arg, "", |_| "")), reads:, ..NO_OPTIONS)
+  }
+  artifact(make_file(file_name(program), program, args, out, Options(must_write: True, ..options)))
+}
+
+## `tool` for the handler of a press, which tells what the tool reads with `options`
+## (Core.Options). `step` is the name of the tool in the output.
+pub fn make_file(
+  step: String,
+  program: String,
+  args: List[Arg],
+  out: String,
+  options: Options,
+) -> File
+  fails StepFailed
+  uses { Runner, Workspace } {
   ws <- Workspace
   runner <- Runner
-  step = file_name(program)
   parts = args.flat_map(flat)
   if !parts.any(is_out) {
     fail StepFailed(step:, message: "nothing tells it where to write: put `Out` in its arguments")
@@ -88,14 +109,17 @@ pub fn tool[A](
       _         -> None
     }
   })
-  options = reads match {
-    Unknown -> Options(unknown: True, must_write: True, ..NO_OPTIONS)
-    Only(reads:) -> {
-      texts = args.map(|arg| word(arg, "", |_| ""))
-      Options(args: texts, reads:, must_write: True, ..NO_OPTIONS)
-    }
-  }
-  artifact(runner.make(step, Command.new(program, words(path)), inputs, options, path))
+  runner.make(step, Command.new(program, words(path)), inputs, options, path)
+}
+
+## Each of `words` as an argument.
+pub fn texts(words: List[String]) -> List[Arg] {
+  words.map(|text| Text(text:))
+}
+
+## The argument `name` if it is `on`, and none if not.
+pub fn flag(on: Bool, name: String) -> List[Arg] {
+  if on { [Text(text: name)] } else { [] }
 }
 
 ## `arg` without the ones that are `Joined`.
@@ -108,8 +132,9 @@ fn flat(arg: Arg) -> List[Arg] {
 
 fn is_out(arg: Arg) -> Bool {
   arg match {
-    Out -> True
-    _   -> False
+    Out    -> True
+    OutDir -> True
+    _      -> False
   }
 }
 
@@ -119,6 +144,8 @@ fn word(arg: Arg, out: String, locate: fn(File) -> String) -> String {
     Text(text:)   -> text
     In(file:)     -> locate(file)
     Out           -> out
+    OutDir        -> out.split("/").reverse().drop(1).reverse().join("/")
+    OutName       -> file_name(out)
     Joined(args:) -> args.map(|arg| word(arg, out, locate)).join("")
   }
 }

@@ -13,8 +13,9 @@ import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
 import Emela.{
   CompileFailed,
-  EmelaCli,
-  EmelaCompile,
+  EMELA_OPTIONS,
+  EmelaOptions,
+  EmelaProject,
   TestPlan,
   emela_c,
   emela_check,
@@ -23,6 +24,7 @@ import Emela.{
   emela_js,
   emela_js_tests,
   emela_project,
+  emela_project_with,
 }
 import Core.Artifacts.{Artifact}
 import Core.Generated.{Generated}
@@ -32,7 +34,6 @@ import Emela.TestReport.{Aborted, Defect, Passed, TestResult, read_tests}
 fn run(
   answer: Output,
   body: fn() -> String fails CompileFailed | StepFailed uses {
-    EmelaCompile,
     FileSystem,
     Progress,
     Runner,
@@ -40,13 +41,15 @@ fn run(
   },
 ) -> Seen {
   observe([], [("./o/main.mjs", ""), ("./app/Pome.toml", "")], [("emela", answer)], || {
-    with EmelaCli(program: "emela", args: ["--filter=a"]) {
-      body() escape {
-        CompileFailed(diagnostics:, rendered:) -> "#{diagnostics.length()} #{rendered}"
-        StepFailed(step:, message:)            -> "#{step}: #{message}"
-      }
+    body() escape {
+      CompileFailed(diagnostics:, rendered:) -> "#{diagnostics.length()} #{rendered}"
+      StepFailed(step:, message:)            -> "#{step}: #{message}"
     }
   })
+}
+
+fn app() -> EmelaProject fails StepFailed uses { FileSystem, Runner, Workspace } {
+  emela_project_with("app", EmelaOptions(args: ["--filter=a"], ..EMELA_OPTIONS))
 }
 
 fn answer(output: String) -> Output {
@@ -66,7 +69,7 @@ fn output_json(entry: String, packages: String, cc: String, tests: String) -> St
 fn js_is_its_entry() {
   seen = run(answer(output_json("main.mjs", "[]", "null", "null")), || {
     ws <- Workspace
-    entry = emela_project("app") |> emela_js
+    entry = app() |> emela_js
     "#{ws.locate(entry.file)} #{Workspace.own_id(Artifact.file(entry))}"
   })
   assert seen.result == "./o/main.mjs Some(\"d\")"
@@ -82,7 +85,7 @@ fn js_is_its_entry() {
 fn js_that_needs_a_package_is_not_known() {
   seen = run(answer(output_json("main.mjs", "[\"greet\"]", "null", "null")), || {
     ws <- Workspace
-    "#{emela_project("app") |> emela_js |> Artifact.file |> Workspace.own_id}"
+    "#{app() |> emela_js |> Artifact.file |> Workspace.own_id}"
   })
   assert seen.result == "None"
 }
@@ -91,7 +94,7 @@ fn js_that_needs_a_package_is_not_known() {
 fn c_is_a_unit_for_a_c_compiler() {
   cc = "{\"flags\":[\"-O2\"],\"sources\":[\"main.c\"],\"libs\":[\"-lm\"],\"executable\":\"main\"}"
   seen = run(answer(output_json("main.c", "[]", cc, "null")), || {
-    unit = emela_project("app") |> emela_c
+    unit = app() |> emela_c
     [unit.flags, unit.sources, unit.libs, [unit.executable]] |> List.flatten |> List.join(" ")
   })
   assert seen.result == "-O2 main.c -lm main"
@@ -100,7 +103,7 @@ fn c_is_a_unit_for_a_c_compiler() {
 @test
 fn check_makes_nothing() {
   seen = run(answer("null"), || {
-    emela_project("app") |> emela_check
+    app() |> emela_check
     "ok"
   })
   assert seen.result == "ok"
@@ -112,7 +115,7 @@ fn errors_of_the_program_come_back() {
   diagnostic = "{\"severity\":\"error\",\"code\":\"E2101\",\"message\":\"m\",\"location\":null,\"notes\":[]}"
   text = "{\"api\":2,\"ok\":false,\"diagnostics\":[#{diagnostic}],\"rendered\":\"shown\",\"sources\":[],\"output\":null}"
   seen = run(exited(1, text, ""), || {
-    emela_project("app") |> emela_check
+    app() |> emela_check
     "ok"
   })
   assert seen.result == "1 shown"
@@ -121,7 +124,7 @@ fn errors_of_the_program_come_back() {
 @test
 fn an_answer_of_another_version_is_refused() {
   seen = run(exited(0, "{\"api\":1}", ""), || {
-    emela_project("app") |> emela_check
+    app() |> emela_check
     "ok"
   })
   assert seen.result
@@ -133,7 +136,7 @@ fn the_plan_of_the_tests_comes_with_them() {
   tests = "{\"names\":[\"a\"],\"filtered_out\":4,\"event_prefix\":\"@@\"}"
   written = "@@{\"event\":\"result\",\"name\":\"a\",\"outcome\":\"ok\"}\n"
   seen = run(answer(output_json("main.mjs", "[]", "null", tests)), || {
-    tests = emela_project("app") |> emela_js_tests
+    tests = app() |> emela_js_tests
     exited(0, written, "") |> read_tests(tests.plan) |> TestReport.plain
   })
   assert seen.result
@@ -213,7 +216,7 @@ fn other_paths_are_refused() {
 fn a_file_that_is_not_formatted_is_named() {
   format = |output: Output| {
     run(output, || {
-      emela_project("app") |> emela_format_check
+      app() |> emela_format_check
       "ok"
     }).result
   }
@@ -265,13 +268,11 @@ fn formatting_leaves_the_files_of_the_step_before() {
       read = |file: File, name: String| {
         fs.read_text("#{ws.locate(file)}/#{name}") escape { _ -> "none" }
       }
-      with EmelaCli(program: "emela", args: []) {
-        (|| {
-          from = Generated(dir: ws.file("gen"), names: ["a.emel", "b/c.txt"])
-          to = emela_format(from)
-          [read(from.dir, "a.emel"), read(to.dir, "a.emel"), read(to.dir, "b/c.txt")].join(" ")
-        })() escape { StepFailed(message:, ..) -> message }
-      }
+      (|| {
+        from = Generated(dir: ws.file("gen"), names: ["a.emel", "b/c.txt"])
+        to = emela_format(from)
+        [read(from.dir, "a.emel"), read(to.dir, "a.emel"), read(to.dir, "b/c.txt")].join(" ")
+      })() escape { StepFailed(message:, ..) -> message }
     },
   )
   assert seen.result == "old new text"

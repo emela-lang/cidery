@@ -4,16 +4,16 @@ import Cidery.Core.Options.{Contents, Directory, Reading}
 import Cidery.Core.Testing.{Seen, exited, observe}
 import Cidery.Core.Workspace.{StepFailed}
 
-import Lib.{BufCli, proto_module, protoc_emela}
+import Lib.{BUF_OPTIONS, BufOptions, EMELA_PLUGIN, buf_emela, buf_with, proto_module}
 
 fn generate(path: String, code: Int) -> Seen {
   files = [("./proto/todo/v1/todo.proto", ""), ("./empty/README.md", "")]
   observe([], files, [("buf", exited(code, "", "bad syntax\n"))], || {
-    with BufCli(program: "buf", args: ["--verbose"], reads: []) {
-      (|| "#{protoc_emela(proto_module(path), "Pb").names.length()}")() escape {
-        StepFailed(step:, message:) -> "#{step}: #{message}"
-      }
-    }
+    options = BufOptions(args: ["--verbose"], ..BUF_OPTIONS)
+    (|| {
+      made = buf_with(proto_module(path), EMELA_PLUGIN, ["module=Pb"], options)
+      "#{made.names.length()}"
+    })() escape { StepFailed(step:, message:) -> "#{step}: #{message}" }
   })
 }
 
@@ -35,19 +35,30 @@ fn what_is_wrong_is_the_failure() {
   assert generate("nowhere", 0).commands == []
 }
 
+@test
+fn emela_is_generated_by_its_plugin() {
+  seen = observe([], [("./proto/todo.proto", "")], [], || {
+    (|| "#{buf_emela(proto_module("proto"), "Pb").names.length()}")() escape {
+      StepFailed(message:, ..) -> message
+    }
+  })
+  command = seen.commands.last().or("")
+  assert command.contains("\"local\":\"protoc-gen-emela\"")
+  assert command.contains("\"opt\":[\"module=Pb\"]")
+}
+
 ## How often `buf` generates when a pipeline runs twice, with `more` files.
 fn runs(more: List[(String, String)], reads: List[Reading], change: Bool) -> Int {
   files = [("./proto/todo.proto", "1"), ..more]
   observe([], files, [], || {
-    with BufCli(program: "buf", args: [], reads:) {
-      (|| {
-        _ = protoc_emela(proto_module("proto"), "Pb")
-        fs <- FileSystem
-        if change { fs.write_text("./proto/new.proto", "") escape { _ -> panic("cannot write") } }
-        _ = protoc_emela(proto_module("proto"), "Pb")
-        ""
-      })() escape { StepFailed(message:, ..) -> message }
-    }
+    once = || buf_with(proto_module("proto"), EMELA_PLUGIN, [], BufOptions(reads:, ..BUF_OPTIONS))
+    (|| {
+      once()
+      fs <- FileSystem
+      if change { fs.write_text("./proto/new.proto", "") escape { _ -> panic("cannot write") } }
+      once()
+      ""
+    })() escape { StepFailed(message:, ..) -> message }
   }).commands.filter(|command| command.starts_with("buf generate")).length()
 }
 

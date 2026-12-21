@@ -1,117 +1,112 @@
-# The role of a bundler, which makes one JS file out of a module and what it imports, and the bundlers
-# that fill it.
-#
-# The step has only what every bundler agrees on. What belongs to one bundler is an argument of its
-# handler, so a pipeline does not change when the bundler does.
+# Bundlers, which make one ES module for a JS host out of a module and what it imports. The modules of
+# the host (`node:fs`) stay imports, and a package is found in `node_modules`.
 
-import Std.Command
-import Std.FileSystem.{FileSystem}
-import Std.Path
-
-import Cidery.Core.Artifacts.{Artifact, JsModule}
+import Cidery.Core.Artifacts.{JsModule}
+import Cidery.Core.CommandLine.{
+  Arg,
+  Joined,
+  Out,
+  OutDir,
+  OutName,
+  Text,
+  flag,
+  input,
+  make_file,
+  texts,
+}
 import Cidery.Core.Options.{NO_OPTIONS, Options, Reading, Variable}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-## Bundles `entry` and the modules it imports into one ES module.
-pub fn bundle(entry: JsModule) -> JsModule fails StepFailed uses { Bundler } {
-  bundler <- Bundler
-  bundler.bundle(entry)
-}
-
-pub effect Bundler {
-  ## Bundles `entry`, an ES module, and the modules it imports into one ES module for a JS host. The
-  ## modules of the host (`node:fs`) stay imports, and a package is found in `node_modules`.
-  suspend fn bundle(entry: JsModule) -> JsModule fails StepFailed
-}
-
-# ---- Bundlers from PATH, which minify ----
-
-pub layer Rolldown { RolldownCli(program: "rolldown", minify: True, args: [], reads: []) }
-
-pub layer Esbuild { EsbuildCli(program: "esbuild", minify: True, args: [], reads: []) }
-
-pub layer BunBuild { BunBuildCli(program: "bun", minify: True, args: [], reads: []) }
-
-pub layer Webpack { WebpackCli(program: "webpack", minify: True, args: [], reads: []) }
-
-# ---- With other options ----
-#
-# `args` are added at the end of the command line. `reads` is what the bundler reads because of them:
-# the files, such as the one of `--config`, and the environment variables besides VARIABLES. Without
-# the files, a bundler with such an option always runs.
-
-## The environment variables that every bundler reads, or the JS host that runs it.
-const VARIABLES: List[Reading] = ["NODE_ENV", "NODE_OPTIONS", "NODE_PATH"].map(
-  |name| Variable(name:),
+## `args` are added at the end of the command line. `reads` is what the bundler reads because of them.
+## `program` is another one than the bundler on PATH.
+pub type BundleOptions(
+  minify: Bool,
+  args: List[String],
+  reads: List[Reading],
+  program: Option[String],
 )
 
-pub handler RolldownCli(
-  program: String,
-  minify: Bool,
-  args: List[String],
-  reads: List[Reading],
-): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
-    Self(program:, minify:, args:, reads:)
-  }
+## The usual options. Write others as `BundleOptions(minify: False, ..BUNDLE_OPTIONS)`.
+pub const BUNDLE_OPTIONS: BundleOptions = BundleOptions(
+  minify: True,
+  args: [],
+  reads: [],
+  program: None,
+)
 
-  suspend fn bundle(entry, resume) {
-    flags = ["--platform", "node", "--format", "esm", ..flag(self.minify, "--minify")]
-    options = Options(args: self.args, reads: self.reads, ..NO_OPTIONS)
-    resume(
-      bundle_with("rolldown", self.program, entry, options, |path, out| {
-        List.flatten([[path, "--file", out], flags, self.args])
-      }),
-    )
-  }
+## Bundles `entry` with `rolldown` from PATH.
+pub fn rolldown(entry: JsModule) -> JsModule fails StepFailed uses { Runner, Workspace } {
+  rolldown_with(entry, BUNDLE_OPTIONS)
 }
 
-pub handler EsbuildCli(
-  program: String,
-  minify: Bool,
-  args: List[String],
-  reads: List[Reading],
-): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
-    Self(program:, minify:, args:, reads:)
-  }
-
-  suspend fn bundle(entry, resume) {
-    flags = [
-      "--platform=node",
-      "--format=esm",
-      "--log-level=warning",
-      ..flag(self.minify, "--minify"),
-    ]
-    options = Options(args: self.args, reads: self.reads, ..NO_OPTIONS)
-    resume(
-      bundle_with("esbuild", self.program, entry, options, |path, out| {
-        List.flatten([[path, "--bundle", "--outfile=#{out}"], flags, self.args])
-      }),
-    )
-  }
+pub fn rolldown_with(entry: JsModule, options: BundleOptions) -> JsModule
+  fails StepFailed
+  uses { Runner, Workspace } {
+  args = List.flatten(
+    [
+      [input(entry), Text("--file"), Out],
+      texts(["--platform", "node", "--format", "esm"]),
+      flag(options.minify, "--minify"),
+    ],
+  )
+  bundled("rolldown", args, [], options)
 }
 
-pub handler BunBuildCli(
-  program: String,
-  minify: Bool,
-  args: List[String],
-  reads: List[Reading],
-): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
-    Self(program:, minify:, args:, reads:)
-  }
+## Bundles `entry` with `esbuild` from PATH.
+pub fn esbuild(entry: JsModule) -> JsModule fails StepFailed uses { Runner, Workspace } {
+  esbuild_with(entry, BUNDLE_OPTIONS)
+}
 
-  suspend fn bundle(entry, resume) {
-    flags = ["--target=node", "--format=esm", ..flag(self.minify, "--minify")]
-    options = Options(args: self.args, reads: self.reads, defaults: ["bunfig.toml"], ..NO_OPTIONS)
-    resume(
-      bundle_with("bun", self.program, entry, options, |path, out| {
-        List.flatten([["build", path, "--outfile=#{out}"], flags, self.args])
-      }),
-    )
-  }
+pub fn esbuild_with(entry: JsModule, options: BundleOptions) -> JsModule
+  fails StepFailed
+  uses { Runner, Workspace } {
+  args = List.flatten(
+    [
+      [input(entry), Text("--bundle"), Joined([Text("--outfile="), Out])],
+      texts(["--platform=node", "--format=esm", "--log-level=warning"]),
+      flag(options.minify, "--minify"),
+    ],
+  )
+  bundled("esbuild", args, [], options)
+}
+
+## Bundles `entry` with `bun build` from PATH.
+pub fn bun_build(entry: JsModule) -> JsModule fails StepFailed uses { Runner, Workspace } {
+  bun_build_with(entry, BUNDLE_OPTIONS)
+}
+
+pub fn bun_build_with(entry: JsModule, options: BundleOptions) -> JsModule
+  fails StepFailed
+  uses { Runner, Workspace } {
+  args = List.flatten(
+    [
+      [Text("build"), input(entry), Joined([Text("--outfile="), Out])],
+      texts(["--target=node", "--format=esm"]),
+      flag(options.minify, "--minify"),
+    ],
+  )
+  bundled("bun", args, ["bunfig.toml"], options)
+}
+
+## Bundles `entry` with `webpack` and webpack-cli from PATH.
+pub fn webpack(entry: JsModule) -> JsModule fails StepFailed uses { Runner, Workspace } {
+  webpack_with(entry, BUNDLE_OPTIONS)
+}
+
+pub fn webpack_with(entry: JsModule, options: BundleOptions) -> JsModule
+  fails StepFailed
+  uses { Runner, Workspace } {
+  args = List.flatten(
+    [
+      [Text("build"), Text("--entry"), input(entry), Text("--output-path"), OutDir],
+      [Text("--output-filename"), OutName],
+      texts(["--target", "node22", "--output-module", "--output-library-type", "module"]),
+      texts(["--mode", "production"]),
+      flag(!options.minify, "--no-optimization-minimize"),
+    ],
+  )
+  bundled("webpack", args, WEBPACK_CONFIGS, options)
 }
 
 ## Where webpack looks for its configuration.
@@ -123,61 +118,23 @@ const WEBPACK_CONFIGS: List[String] = ["js", "mjs", "cjs", "ts", "mts", "cts"].f
   ]
 })
 
-## webpack with webpack-cli. It reads a `webpack.config.js` in the working directory as well, which
-## belongs in `reads`.
-pub handler WebpackCli(
-  program: String,
-  minify: Bool,
-  args: List[String],
-  reads: List[Reading],
-): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
-    Self(program:, minify:, args:, reads:)
-  }
+## The environment variables that every bundler reads, or the JS host that runs it.
+const VARIABLES: List[Reading] = ["NODE_ENV", "NODE_OPTIONS", "NODE_PATH"].map(
+  |name| Variable(name:),
+)
 
-  suspend fn bundle(entry, resume) {
-    format = ["--target", "node22", "--output-module", "--output-library-type", "module"]
-    mode = ["--mode", "production", ..flag(!self.minify, "--no-optimization-minimize")]
-    options = Options(args: self.args, reads: self.reads, defaults: WEBPACK_CONFIGS, ..NO_OPTIONS)
-    resume(
-      bundle_with("webpack", self.program, entry, options, |path, out| {
-        (dir, file) = split_path(out)
-        place = ["build", "--entry", path, "--output-path", dir, "--output-filename", file]
-        List.flatten([place, format, mode, self.args])
-      }),
-    )
-  }
-}
-
-# ---- For the handler of another bundler ----
-
-## Runs `program` with the arguments that `args` makes of the path of `entry` and the one of the file
-## to write. `options` are what the pipeline added to them.
-pub fn bundle_with(
-  step: String,
-  program: String,
-  entry: JsModule,
-  options: Options,
-  args: fn(String, String) -> List[String],
-) -> JsModule fails StepFailed uses { FileSystem, Runner, Workspace } {
-  ws <- Workspace
-  runner <- Runner
-  path = ws.locate(entry.file)
-  out = Path.join(ws.output(step, [program, ..args(path, "bundle.mjs")]), "bundle.mjs")
-  options = Options(reads: VARIABLES.append(options.reads), ..options)
-  request = Command.new(program, args(path, out))
-  file = runner.make(step, request, [Artifact.file(entry)], options, out)
+## For another bundler: runs it with `args`. `defaults` are the files that it finds by itself.
+pub fn bundled(
+  name: String,
+  args: List[Arg],
+  defaults: List[String],
+  options: BundleOptions,
+) -> JsModule
+  fails StepFailed
+  uses { Runner, Workspace } {
+  words = args.append(texts(options.args))
+  reads = VARIABLES.append(options.reads)
+  known = Options(args: options.args, reads:, defaults:, ..NO_OPTIONS)
+  file = make_file(name, options.program.or(name), words, "bundle.mjs", known)
   JsModule(file:, needs: [])
-}
-
-fn flag(on: Bool, name: String) -> List[String] {
-  if on { [name] } else { [] }
-}
-
-## The directory and the name of the file at `path`.
-fn split_path(path: String) -> (String, String) {
-  path.split("/").reverse() match {
-    [file, ..dir] where dir.length() > 0 -> (dir.reverse().join("/"), file)
-    _                                    -> (".", path)
-  }
 }

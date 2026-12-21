@@ -1,4 +1,4 @@
-# The steps for an executable of this machine. They need no tool of their own, so they have no role.
+# The steps for an executable of this machine. They need no press.
 
 import Std.Command
 import Std.Command.{Output}

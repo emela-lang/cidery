@@ -89,6 +89,19 @@ pub effect Runner {
   fn planning() -> Bool
 }
 
+## Whether a program that ended well has made its file. The programs of a test do not run, so there it is
+## taken for granted (Core.Testing).
+pub effect Outputs {
+  suspend fn is_made(path: String) -> Bool
+}
+
+pub handler OutputsOnDisk: Outputs {
+  suspend fn is_made(path, resume) {
+    fs <- FileSystem
+    resume(fs.exists(path))
+  }
+}
+
 enum Change {
   New
   ## `parts` are the ones that are not the same, if they are known.
@@ -367,9 +380,9 @@ fn forget(step: String, out: String) -> () fails StepFailed uses { FileSystem } 
 ## Fails if the program has not made `out`.
 fn expect_file(step: String, from: List[String], out: String) -> ()
   fails StepFailed
-  uses { FileSystem, Progress } {
-  fs <- FileSystem
-  if !fs.exists(out) {
+  uses { Outputs, Progress } {
+  outputs <- Outputs
+  if !outputs.is_made(out) {
     progress <- Progress
     progress.step(Broken, file_name(out), names(from), step, "")
     fail StepFailed(step:, message: "it ended well, but did not make `#{out}`")

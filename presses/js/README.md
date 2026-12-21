@@ -4,15 +4,15 @@ The tools of JS in pipelines of [Cidery](../..): bundlers, hosts, and
 modules of several compilers in one program.
 
 ```emela
-import Cidery.Emela.{Emela, emela_js, emela_project}
+import Cidery.Emela.{emela_js, emela_project}
 import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{show}
-import CideryJs.Bundler.{Rolldown, bundle}
-import CideryJs.Host.{Node, run_js}
+import CideryJs.Bundler.{rolldown}
+import CideryJs.Host.{node}
 
 fn main() {
-  with Local, Emela, Rolldown, Node {
-    emela_project("app") |> emela_js |> bundle |> run_js([]) |> show
+  with Local {
+    emela_project("app") |> emela_js |> rolldown |> node([]) |> show
   }
 }
 ```
@@ -23,35 +23,34 @@ fn main() {
 
 ## Bundlers
 
-`bundle` makes one ES module out of a module and what it imports. The handler in the `with` is the
-bundler, from your PATH:
+`rolldown`, `esbuild`, `bun_build` and `webpack`, which needs webpack-cli, each make one ES module out of a
+module and what it imports, with the bundler on your PATH. They minify. For other options, each has a
+`_with`:
 
-| `with` | Other options |
-|---|---|
-| `Rolldown` | `RolldownCli(program:, minify:, args:, reads:)` |
-| `Esbuild` | `EsbuildCli(program:, minify:, args:, reads:)` |
-| `BunBuild` | `BunBuildCli(program:, minify:, args:, reads:)` |
-| `Webpack`, with webpack-cli | `WebpackCli(program:, minify:, args:, reads:)` |
+```emela
+app |> esbuild_with(BundleOptions(minify: False, args: ["--sourcemap"], ..BUNDLE_OPTIONS))
+```
 
 `args` are added to the command line. `reads` is what the bundler reads because of them: files, such as
 `Contents("rolldown.config.mjs")` for the one of `--config`, and environment variables, such as
 `Variable("MODE")`. Without the files, it then always runs. Both are of `Cidery.Core.Options`.
-`NODE_ENV`, `NODE_OPTIONS` and `NODE_PATH` are always looked at.
+`NODE_ENV`, `NODE_OPTIONS` and `NODE_PATH` are always looked at. `program` is `Some` of another name or
+path of the bundler.
 
-For another bundler, write a handler of `Bundler` with `bundle_with`. It has to find packages in
-`node_modules`. Rollup does so only with a plugin: without it, it leaves the import in the bundle and
-reports success.
+For another bundler, write a step with `bundled`. It has to find packages in `node_modules`. Rollup does so
+only with a plugin: without it, it leaves the import in the bundle and reports success.
 
 ## Hosts
 
-`run_js` runs a module with `Node`, `Bun` or `Deno`. `HostCli(program:, flags:)` is for other flags.
+`node`, `bun` and `deno` run a module: `app |> node(["--port", "80"])`. `run_js(program, flags, module,
+args)` is for other flags.
 
 ## Modules of several compilers
 
 `with_module` of `CideryJs.Modules` gives a module to another one under the name of a package:
 
 ```emela
-emela_project("app") |> emela_js |> with_module("greet", greet) |> bundle |> show_path
+emela_project("app") |> emela_js |> with_module("greet", greet) |> rolldown |> show_path
 ```
 
 The program finds the exports of `greet` with `import { f } from "greet"`, which in Emela is

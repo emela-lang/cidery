@@ -34,27 +34,27 @@ pub fn files(home: String) -> List[(String, String)] {
   bundle = """
     # Makes one minified JS file.
 
-    import Cidery.Emela.{Emela, emela_js, emela_project}
+    import Cidery.Emela.{emela_js, emela_project}
     import Cidery.Core.Local.{Local}
     import Cidery.Core.Report.{show_path}
-    import CideryJs.Bundler.{Rolldown, bundle}
+    import CideryJs.Bundler.{rolldown}
 
     fn main() {
-      with Local, Emela, Rolldown { emela_project(".") |> emela_js |> bundle |> show_path }
+      with Local { emela_project(".") |> emela_js |> rolldown |> show_path }
     }
 
     """
   native = """
     # Builds an executable and runs it.
 
-    import Cidery.CCompile.{Cc, cc}
-    import Cidery.Emela.{Emela, emela_c, emela_project}
+    import Cidery.CCompile.{cc}
+    import Cidery.Emela.{emela_c, emela_project}
     import Cidery.Core.Exec.{exec}
     import Cidery.Core.Local.{Local}
     import Cidery.Core.Report.{show}
 
     fn main() {
-      with Local, Emela, Cc { emela_project(".") |> emela_c |> cc |> exec([]) |> show }
+      with Local { emela_project(".") |> emela_c |> cc |> exec([]) |> show }
     }
 
     """

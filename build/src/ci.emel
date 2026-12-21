@@ -1,8 +1,7 @@
 # Errors, formatting and tests of every Pome here. All of them run, also after one has failed.
 
-import Cidery.CCompile.{Cc, cc}
+import Cidery.CCompile.{cc}
 import Cidery.Emela.{
-  Emela,
   EmelaProject,
   emela_c_tests,
   emela_check,
@@ -14,7 +13,7 @@ import Cidery.Emela.TestReport.{read_tests, require_passed}
 import Cidery.Core.Checks.{check, checks, passed}
 import Cidery.Core.Exec.{exec}
 import Cidery.Core.Local.{Local}
-import CideryJs.Host.{Node, run_js}
+import CideryJs.Host.{node}
 
 enum Target { Js, Native }
 
@@ -33,7 +32,7 @@ const POMES: List[(String, List[Target])] = [
 ]
 
 fn main() {
-  with Local, Emela, Cc, Node {
+  with Local {
     checks(|| {
       POMES.each(|(path, targets)| {
         check("#{path}: format", || emela_project(path) |> emela_format_check)
@@ -55,7 +54,7 @@ fn main() {
 
 fn on_js(pome: EmelaProject) {
   tests = emela_js_tests(pome)
-  tests.program |> run_js([]) |> read_tests(tests.plan) |> require_passed
+  tests.program |> node([]) |> read_tests(tests.plan) |> require_passed
 }
 
 fn on_native(pome: EmelaProject) {

@@ -1,0 +1,34 @@
+# Wasmtime, which runs a component of WASI 0.3.
+
+import Std.Command
+import Std.Command.{Output}
+
+import Core.Artifacts.{WasmComponent}
+import Core.Progress.{file_name}
+import Core.Runner.{Runner}
+import Core.Workspace.{StepFailed, Workspace}
+
+## `flags` are for Wasmtime 49 or later, and `program` is its name on PATH or its path.
+pub type WasmtimeOptions(program: String, flags: List[String])
+
+pub const WASMTIME_OPTIONS: WasmtimeOptions = WasmtimeOptions(program: "wasmtime", flags: [])
+
+## Runs `entry` with `args`, and waits until it ends. An exit code other than 0 is not a failure of
+## the step: the code is in the Output. Its standard input is empty, and it sees the working directory.
+pub fn wasmtime(entry: WasmComponent, args: List[String]) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  wasmtime_with(entry, args, WASMTIME_OPTIONS)
+}
+
+pub fn wasmtime_with(entry: WasmComponent, args: List[String], options: WasmtimeOptions) -> Output
+  fails StepFailed
+  uses { Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  WasmtimeOptions(program:, flags:) = options
+  path = ws.locate(entry.file)
+  words = List.flatten([["run", "-S", "p3=y", "--dir", "."], flags, [path], args])
+  what = [file_name(path), ..args].join(" ")
+  runner.run("wasmtime", Command.new(program, words), entry.file, what)
+}

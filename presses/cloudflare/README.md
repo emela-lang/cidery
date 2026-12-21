@@ -4,13 +4,13 @@
 the command [`cf`](https://developers.cloudflare.com/cf/).
 
 ```emela
-import Cidery.Emela.{Emela, emela_check, emela_js, emela_project}
+import Cidery.Emela.{emela_check, emela_js, emela_project}
 import Cidery.Core.Checks.{check, checks, passed, proof}
 import Cidery.Core.Local.{Local}
-import CideryCloudflare.{Cloudflare, deploy, worker_build}
+import CideryCloudflare.{deploy, worker_build}
 
 fn main() {
-  with Local, Emela, Cloudflare {
+  with Local {
     checks(|| {
       app = emela_project(".")
       types = check("types", || emela_check(app))
@@ -65,8 +65,9 @@ is deployed from `.cidery`, so a token in the `.env` of the project is not found
 
 ## Options
 
-`CfCli(program:, mode:, deploy_args:, reads:)` in place of `Cloudflare` takes the `--mode` of `cf`, and
-arguments for a deployment to production, such as `--no-provision`, without which `cf` makes the resources
+`worker_build_with(module, ".", CfOptions(mode: Some("staging"), ..CF_OPTIONS))` takes the `--mode` of
+`cf`. The other steps that build have a `_with` too, and a build is deployed with the options that it was
+built with. `deploy_args` are arguments for a deployment to production, such as `--no-provision`, without which `cf` makes the resources
 that have no id.
 
 A build always runs, because nothing tells what `cloudflare.config.ts` reads. With all of it in `reads`, it

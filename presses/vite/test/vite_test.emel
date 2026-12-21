@@ -4,7 +4,7 @@ import Cidery.Core.Options.{Directory, Reading}
 import Cidery.Core.Testing.{Seen, exited, observe}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-import Lib.{ViteCli, vite_build, vite_project}
+import Lib.{VITE_OPTIONS, ViteOptions, vite_build_with, vite_project}
 
 const FILES: List[(String, String)] = [("./app/index.html", ""), ("./app/src/a.js", "1")]
 
@@ -19,11 +19,12 @@ fn build(
 ) -> Seen {
   answers = [("vite", exited(code, "", "bad config\n"))]
   observe(args, files, answers, || {
-    with ViteCli(program: "vite", args: ["--mode", "staging"], reads:) {
+    {
+      options = ViteOptions(args: ["--mode", "staging"], reads:, ..VITE_OPTIONS)
       (|| {
         ws <- Workspace
         fs <- FileSystem
-        once = || ws.locate((vite_project(path) |> vite_build).file)
+        once = || ws.locate((vite_project(path) |> vite_build_with(options)).file)
         first = once()
         # What Vite would have made.
         fs.create_directory(first) escape { _ -> panic("cannot make") }
