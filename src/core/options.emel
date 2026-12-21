@@ -2,7 +2,7 @@
 # `--config`. Nothing tells what such a file reads in turn, so a step with one always runs, until the
 # pipeline says what there is to look at.
 
-import Std.Command.{Request}
+import Core.Command.{Request}
 import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
 import Std.Path
