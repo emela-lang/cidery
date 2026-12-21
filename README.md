@@ -542,6 +542,8 @@ cidery plan ci  # the same without running the tests
 
 Without a `cidery` yet, `emela run build/src/ci.emel` does the same.
 
+[`docs/decisions`](docs/decisions) has why Cidery is as it is. Look there before a change of how it works.
+
 ## Known limits
 
 - The directory of a step's output is named after the command, not after the contents of its input.
