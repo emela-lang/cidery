@@ -84,6 +84,9 @@ pub effect Runner {
   ) -> () fails StepFailed
   ## The end of a pipeline: `show` shows the result. A plan has nothing to show.
   fn last(show: fn() -> ExitCode uses { Stdout }) -> ExitCode
+  ## Whether this is a plan. `run` then starts nothing and gives an empty output, which says nothing
+  ## about the program. For a step that judges such an output.
+  fn planning() -> Bool
 }
 
 enum Change {
@@ -274,6 +277,8 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       show()
     }
   }
+
+  fn planning() { self.planning }
 }
 
 ## Runs `request`, which makes `out` out of `from`, and gives the time that it took.

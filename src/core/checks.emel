@@ -1,0 +1,156 @@
+# Checks that go on after one has failed, for CI: all of them run, and the pipeline fails at the end if
+# one did not pass.
+#
+#     checks(|| {
+#       app = emela_project("app")
+#       types = check("types", || emela_check(app))
+#       program = check("program", || app |> emela_c |> cc)
+#       check("install", || {
+#         passed(types)
+#         passed(program) |> install_as("dist/app")
+#       })
+#     })
+#
+# What a check gives is a `Check`, which only `passed` opens. So a step cannot take the result of a
+# check that failed.
+
+import Std.Cause
+import Std.Exit
+import Std.Exit.{Failure, Success}
+import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
+import Std.Queue.{Queue}
+
+import Blush.{Ink, bold, dim, green, red, yellow}
+
+import Core.Progress.{Progress}
+import Core.Runner.{Runner}
+
+## What a check gave. `value` is None if it did not pass.
+pub opaque type Check[A](name: String, value: Option[A])
+
+## The check `name` did not pass. A `check` that ends with it is skipped, and has not failed.
+pub error NotPassed(name: String)
+
+impl NotPassed: Show {
+  fn show(failure) { "needs #{failure.name}" }
+}
+
+enum Outcome {
+  Passed
+  Failed(why: String)
+  ## It ended because the check `needs` did not pass.
+  Skipped(needs: String)
+}
+  derive Eq
+
+type Line(name: String, outcome: Outcome) derive Eq
+
+## Where the checks write how they ended. Only `checks` has it.
+pub effect Checks {
+  fn record(line: Line) -> ()
+}
+
+## The queue has one value, the list of all lines: a queue with a line in each place could be full, and
+## a failure would be lost. Taking the list and putting it back does not suspend.
+handler Recording: Checks {
+  fn record(line) {
+    queue <- Queue[List[Line]]
+    _ = queue.try_offer(queue.poll().or([]).append([line]))
+  }
+}
+
+## Runs `work`, and keeps its failure for the end, so that what comes after it runs too. It passes if
+## `work` does not fail, whatever it gives: end a program with `require_success`, not with `show`.
+##
+## `work` gets what another check gave with `passed`, and is skipped there if that one did not pass.
+pub fn check[A, E, R](name: String, work: fn() -> A fails NotPassed | E uses { R }) -> Check[A]
+  uses { Checks, R } {
+  checks <- Checks
+  ended = Exit.attempt(|| {
+    (|| (Passed, Some(work())))() escape { NotPassed(name: needs) -> (Skipped(needs:), None) }
+  })
+  (outcome, value) = ended match {
+    Success(ended) -> ended
+    Failure(cause) -> (Failed(why: Cause.to_string(cause)), None)
+  }
+  checks.record(Line(name:, outcome:))
+  Check(name:, value:)
+}
+
+## What `check` gave. Call it before the work that needs it: what is done before stays done when the
+## check did not pass.
+pub fn passed[A](check: Check[A]) -> A fails NotPassed {
+  check.value match {
+    Some(value) -> value
+    None        -> fail NotPassed(name: check.name)
+  }
+}
+
+## Runs `body`, and prints how each `check` in it ended. The exit code tells whether all passed. It is a
+## failure if there was no check, or if `body` failed outside of one.
+##
+## A plan prints only what did not pass, such as an error of the compiler, and has the same exit code.
+pub fn checks[A, E, R](body: fn() -> A fails E uses { Checks, R }) -> ExitCode
+  uses { Async, Ink, Progress, Runner, Stdout, R } {
+  runner <- Runner
+  progress <- Progress
+  out <- Stdout
+  lines = with Queue[List[Line]](capacity: 1), Recording {
+    outside = Exit.attempt(body) match {
+      Success(_) -> []
+      Failure(cause) -> {
+        [Line(name: "outside of the checks", outcome: Failed(why: Cause.to_string(cause)))]
+      }
+    }
+    queue <- Queue[List[Line]]
+    queue.poll().or([]).append(outside)
+  }
+  all_passed = lines != [] && lines.all(|line| line.outcome == Passed)
+  progress.clear()
+  if !(all_passed && runner.planning()) { out.print(render(lines, runner.planning())) }
+  if all_passed { EXIT_SUCCESS } else { EXIT_FAILURE }
+}
+
+## What went wrong in full, and then a line for each check, so that the end of a long log tells which
+## ones to look for.
+fn render(lines: List[Line], planning: Bool) -> String uses { Ink } {
+  details = lines.filter_map(|line| {
+    line.outcome match {
+      Failed(why:) -> Some("#{bold("---- #{line.name} ----")}\n#{why.trim()}\n\n")
+      _            -> None
+    }
+  })
+  # A plan does not run the programs, so nothing can be said to have passed.
+  shown = if planning { lines.filter(|line| line.outcome != Passed) } else { lines }
+  rows = shown.map(|line| {
+    line.outcome match {
+      Passed    -> "#{green("ok")}       #{line.name}\n"
+      Failed(_) -> "#{red("FAILED")}   #{bold(line.name)}\n"
+      Skipped(needs:) -> {
+        "#{yellow("skipped")}  #{line.name}  #{dim("needs #{needs}")}\n"
+      }
+    }
+  })
+  count = |choose: fn(Outcome) -> Bool| lines.filter(|line| choose(line.outcome)).length()
+  failed = count(
+    |outcome| outcome match {
+      Failed(_) -> True
+      _         -> False
+    },
+  )
+  skipped = count(
+    |outcome| outcome match {
+      Skipped(_) -> True
+      _          -> False
+    },
+  )
+  numbers = if lines == [] {
+    "there are none"
+  } else if planning {
+    "#{failed} failed; #{skipped} skipped"
+  } else {
+    "#{count(|outcome| outcome == Passed)} passed; #{failed} failed; #{skipped} skipped"
+  }
+  verdict = if lines != [] && failed + skipped == 0 { green("ok") } else { red("FAILED") }
+  "#{details.join("")}#{rows.join("")}\nchecks: #{bold(verdict)}. #{numbers}\n"
+}

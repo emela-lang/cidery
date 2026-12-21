@@ -1,0 +1,63 @@
+# Errors, formatting and tests of every Pome here. All of them run, also after one has failed.
+
+import Cidery.CCompile.{Cc, cc}
+import Cidery.Emela.{
+  Emela,
+  EmelaProject,
+  emela_c_tests,
+  emela_check,
+  emela_format_check,
+  emela_js_tests,
+  emela_project,
+}
+import Cidery.Emela.TestReport.{read_tests, require_passed}
+import Cidery.Core.Checks.{check, checks, passed}
+import Cidery.Core.Exec.{exec}
+import Cidery.Core.Local.{Local}
+import CideryJs.Host.{Node, run_js}
+
+enum Target { Js, Native }
+
+## The Pomes, and where their tests run.
+const POMES: List[(String, List[Target])] = [
+  (".", [Js, Native]),
+  ("build", []),
+  ("cli", [Native]),
+  ("examples/pipelines", []),
+  ("examples/protobuf", []),
+  ("examples/protobuf/app", []),
+  ("presses/js", [Js, Native]),
+  ("presses/protobuf", [Js, Native]),
+  ("presses/vite", [Js, Native]),
+]
+
+fn main() {
+  with Local, Emela, Cc, Node {
+    checks(|| {
+      POMES.each(|(path, targets)| {
+        _ = check("#{path}: format", || emela_project(path) |> emela_format_check)
+        pome = check("#{path}: errors", || {
+          pome = emela_project(path)
+          emela_check(pome)
+          pome
+        })
+        targets.each(|target| {
+          target match {
+            Js     -> { _ = check("#{path}: tests on js", || on_js(passed(pome))) }
+            Native -> { _ = check("#{path}: tests on native", || on_native(passed(pome))) }
+          }
+        })
+      })
+    })
+  }
+}
+
+fn on_js(pome: EmelaProject) {
+  tests = emela_js_tests(pome)
+  tests.program |> run_js([]) |> read_tests(tests.plan) |> require_passed
+}
+
+fn on_native(pome: EmelaProject) {
+  tests = emela_c_tests(pome)
+  tests.program |> cc |> exec([]) |> read_tests(tests.plan) |> require_passed
+}

@@ -6,11 +6,11 @@ import Std.Command.{Command, Exited, Output, Request}
 import Std.Env.{Env}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Instant
-import Std.Process.{Args, StdoutText, TestStdout}
+import Std.Process.{Args, Stdout, StdoutText, TestStdout}
 import Std.Queue.{Queue}
 import Std.State.{State}
 
-import Blush.{Plain}
+import Blush.{Ink, Plain}
 
 import Core.Machine.{Machine}
 import Core.Plan.{Node}
@@ -28,7 +28,16 @@ pub fn observe(
   args: List[String],
   files: List[(String, String)],
   answers: List[(String, Output)],
-  body: fn() -> String uses { FileSystem, Machine, Progress, Runner, Workspace },
+  body: fn() -> String uses {
+    Async,
+    FileSystem,
+    Ink,
+    Machine,
+    Progress,
+    Runner,
+    Stdout,
+    Workspace,
+  },
 ) -> Seen {
   (((result, commands), printed), _) = State.run(TestFiles(files:, directories: ["."]), || {
     State.run(StdoutText(text: ""), || {

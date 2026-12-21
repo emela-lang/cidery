@@ -1,0 +1,214 @@
+import Std.Command.{Output}
+import Std.Process.{EXIT_SUCCESS}
+import Std.Task
+
+import Blush.{Ink}
+
+import Core.Artifacts.{Executable}
+import Core.Checks.{Checks, NotPassed, check, checks, passed}
+import Core.Exec.{exec}
+import Core.Progress.{Progress}
+import Core.Report.{require_success}
+import Core.Runner.{Runner}
+import Core.Testing.{Seen, exited, observe}
+import Core.Workspace.{StepFailed, Workspace}
+import Emela.{TestPlan}
+import Emela.TestReport.{read_tests, require_passed}
+
+fn run(
+  args: List[String],
+  answers: List[(String, Output)],
+  body: fn() -> () fails NotPassed | StepFailed uses {
+    Async,
+    Checks,
+    Ink,
+    Progress,
+    Runner,
+    Workspace,
+  },
+) -> Seen {
+  observe(args, [("./tool", "")], answers, || {
+    if checks(body) == EXIT_SUCCESS { "success" } else { "failure" }
+  })
+}
+
+fn good() -> Int fails StepFailed { 1 }
+
+fn bad() -> Int fails StepFailed {
+  fail StepFailed(step: "tool", message: "it is\nbroken")
+}
+
+@test
+fn all_checks_run_after_one_has_failed() {
+  seen = run([], [], || {
+    _ = check("types", good)
+    site = check("site", bad)
+    _ = check("tests", good)
+    deploy = check("deploy", || {
+      _ = passed(site)
+      panic("not to run")
+    })
+    _ = check("smoke", || {
+      _ = passed(deploy)
+      good()
+    })
+  })
+  assert seen.result == "failure"
+  assert seen.printed
+    == """
+      ---- site ----
+      error: tool: it is
+      broken
+
+      ok       types
+      FAILED   site
+      ok       tests
+      skipped  deploy  needs site
+      skipped  smoke  needs deploy
+
+      checks: FAILED. 2 passed; 1 failed; 2 skipped
+
+      """
+}
+
+@test
+fn checks_that_pass_give_their_value_on() {
+  seen = run([], [], || {
+    a = check("a", good)
+    b = check("b", || "x")
+    _ = check("c", || assert (passed(a), passed(b)) == (1, "x"))
+  })
+  assert seen.result == "success"
+  assert seen.printed
+    == "ok       a\nok       b\nok       c\n\nchecks: ok. 3 passed; 0 failed; 0 skipped\n"
+}
+
+@test
+fn a_check_needs_each_of_the_others() {
+  seen = run([], [], || {
+    a = check("a", good)
+    b = check("b", bad)
+    c = check("c", bad)
+    _ = check("d", || {
+      _ = (passed(a), passed(b), passed(c))
+      panic("not to run")
+    })
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("skipped  d  needs b\n")
+}
+
+@test
+fn checks_at_the_same_time_do_not_stop_each_other() {
+  seen = run([], [], || { _ = Task.both(|| check("a", bad), || check("b", good)) })
+  assert seen.result == "failure"
+  assert seen.printed.contains("ok       b\n")
+}
+
+@test
+fn a_defect_is_a_failure_of_its_check() {
+  seen = run([], [], || {
+    _ = check("a", || panic("oh"))
+    _ = check("b", good)
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("oh") && seen.printed.contains("ok       b\n")
+}
+
+@test
+fn no_check_is_a_failure() {
+  assert run([], [], || ()).result == "failure"
+  assert run(["plan"], [], || ()).result == "failure"
+}
+
+@test
+fn a_failure_outside_of_a_check_keeps_the_others() {
+  seen = run([], [], || {
+    _ = check("a", good)
+    _ = bad()
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("ok       a\nFAILED   outside of the checks\n")
+}
+
+@test
+fn many_checks_lose_no_failure() {
+  seen = run([], [], || {
+    _ = check("first", bad)
+    List.range(0, 300).each(|n| { _ = check("#{n}", good) })
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("300 passed; 1 failed")
+}
+
+fn program() -> Output fails StepFailed uses { Runner, Workspace } {
+  ws <- Workspace
+  Executable(file: ws.made("tool", Some("1"))) |> exec([])
+}
+
+@test
+fn a_program_that_exits_with_another_code_fails() {
+  body = || { _ = check("run", || program() |> require_success) }
+  seen = run([], [("./tool", exited(3, "", "no\n"))], body)
+  assert seen.result == "failure"
+  assert seen.printed.contains("ended with exit code 3\n\nno\n")
+  assert run([], [], body).result == "success"
+}
+
+@test
+fn a_check_that_fails_after_the_one_it_needs_has_failed() {
+  seen = run([], [], || {
+    a = check("a", good)
+    _ = check("b", || {
+      _ = passed(a)
+      bad()
+    })
+  })
+  assert seen.printed.contains("FAILED   b\n") && !seen.printed.contains("skipped  b")
+}
+
+@test
+fn a_check_that_is_needed_outside_of_a_check_ends_the_rest() {
+  seen = run([], [], || {
+    a = check("a", bad)
+    _ = passed(a)
+    _ = check("b", good)
+  })
+  assert seen.result == "failure"
+  assert seen.printed.contains("error: needs a\n")
+}
+
+const PLAN: TestPlan = TestPlan(names: ["t"], filtered_out: 0, event_prefix: "@")
+
+@test
+fn a_plan_does_not_judge_tests_that_did_not_run() {
+  body = || { _ = check("tests", || program() |> read_tests(PLAN) |> require_passed) }
+  seen = run([], [], body)
+  assert seen.result == "failure"
+  assert seen.printed.contains("test t ... FAILED")
+  planned = run(["plan"], [], body)
+  assert planned.result == "success"
+  assert !planned.printed.contains("checks:")
+}
+
+@test
+fn a_plan_fails_with_what_it_finds() {
+  seen = run(["plan"], [], || {
+    _ = check("a", good)
+    b = check("b", bad)
+    _ = check("c", || passed(b))
+  })
+  assert seen.result == "failure"
+  assert seen.printed
+    == """
+      ---- b ----
+      error: tool: it is
+      broken
+
+      FAILED   b
+      skipped  c  needs b
+
+      checks: FAILED. 1 failed; 1 skipped
+
+      """
+}

@@ -11,6 +11,7 @@ import Blush.{Ink, Plain, bold, dim, green, red}
 import Emela.{TestPlan}
 import Core.Report
 import Core.Runner.{Runner}
+import Core.Workspace.{StepFailed}
 
 ## The results of the tests of `plan` in `output`.
 pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {
@@ -48,6 +49,16 @@ pub fn show_all_tests(reports: List[(String, TestReport)]) -> ExitCode uses { In
     out.print(text)
     if reports.all(|(_, report)| passed(report)) { EXIT_SUCCESS } else { EXIT_FAILURE }
   })
+}
+
+## Fails with the text of `report` if a test did not pass. For a `check` of Core.Checks. A plan does not
+## run the tests, so it does not fail.
+pub fn require_passed(report: TestReport) -> TestReport fails StepFailed uses { Ink, Runner } {
+  runner <- Runner
+  if !passed(report) && !runner.planning() {
+    fail StepFailed(step: "tests", message: "not all passed\n\n#{render(report)}")
+  }
+  report
 }
 
 pub fn render_all(reports: List[(String, TestReport)]) -> String uses { Ink } {
