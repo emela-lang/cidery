@@ -9,7 +9,6 @@ targets = ["js", "native"]
 "github.com/emela-lang/cidery/plugins/protobuf" = "v0.1.0"
 
 [replace]
-"github.com/emela-lang/blush" = { path = "../../../blush" }
 "github.com/emela-lang/cidery" = { path = "../.." }
 "github.com/emela-lang/cidery/plugins/protobuf" = { path = "../../plugins/protobuf" }
 

@@ -116,8 +116,8 @@ my-app/
     src/bundle.emel
 ```
 
-Until there is a release, `[replace]` in `build/Pome.toml` points to clones of this repository and of [Blush](https://github.com/emela-lang/blush), which styles
-the output. `[external]` allows Cidery to ask whether the output is a terminal:
+Until there is a release, `[replace]` in `build/Pome.toml` points to a clone of this repository.
+`[external]` allows Cidery to ask whether the output is a terminal:
 
 ```toml
 [pome]
@@ -130,7 +130,6 @@ emela = "0.29.2"
 "github.com/emela-lang/cidery/plugins/js" = "v0.1.0"
 
 [replace]
-"github.com/emela-lang/blush" = { path = "../../blush" }
 "github.com/emela-lang/cidery" = { path = "../../cidery" }
 "github.com/emela-lang/cidery/plugins/js" = { path = "../../cidery/plugins/js" }
 

@@ -6,7 +6,7 @@ import Std.FileSystem.{FileSystem}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
-## The files to write, with their texts. `home` is a clone of Cidery, with one of Blush next to it.
+## The files to write, with their texts. `home` is a clone of Cidery.
 pub fn files(home: String) -> List[(String, String)] {
   # The paths in the manifest are relative to `build`.
   from = if home.starts_with("/") { home } else { "../#{home}" }
@@ -24,7 +24,6 @@ pub fn files(home: String) -> List[(String, String)] {
 
     # Until there is a release of Cidery.
     [replace]
-    "github.com/emela-lang/blush" = { path = "#{from}/../blush" }
     "github.com/emela-lang/cidery" = { path = "#{from}" }
     "github.com/emela-lang/cidery/plugins/js" = { path = "#{from}/plugins/js" }
 
@@ -79,11 +78,10 @@ pub fn init(home: Option[String]) -> List[String]
   }
   if !fs.exists("Pome.toml") { stop("there is no Pome.toml here: start in a project of Emela") }
   if fs.exists("build") { stop("`build` is there already") }
-  ["#{home}/src/core/runner.emel", "#{home}/../blush/Pome.toml"].each(|file| {
-    if !fs.exists(file) {
-      stop("`#{file}` is not found: `#{home}` has to be a clone of Cidery, next to one of Blush")
-    }
-  })
+  file = "#{home}/src/core/runner.emel"
+  if !fs.exists(file) {
+    stop("`#{file}` is not found: `#{home}` has to be a clone of Cidery")
+  }
   files = files(home)
   (|| {
     fs.create_directory("build/src")
