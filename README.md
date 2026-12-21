@@ -87,6 +87,42 @@ A press has steps, roles and tools:
 A press for a language has a role of its own, such as `EmelaCompile`, which `Emela` fills. So several
 languages work in the same pipeline.
 
+How they fit together:
+
+```
+Your pipeline
+┌──────────────────────────────────────────────────────────────────┐
+│ with Local, Emela, Rolldown {                  names the tools   │
+│   emela_project("app") |> emela_js |> bundle   chains the steps  │
+│ }                                                                │
+└────────────────────────────────┬─────────────────────────────────┘
+                                 │ calls steps
+                                 ▼
+Presses, for each language or tool
+┌──────────────────────────────────────────────────────────────────┐
+│  step                 role                   tool                │
+│                                                                  │
+│  emela_js  ────────▶  EmelaCompile  ◀─────  Emela                │
+│  bundle    ────────▶  Bundler       ◀──┬──  Rolldown             │
+│                                        ├──  Esbuild              │
+│                                        └──  BunBuild, Webpack    │
+│  cc        ────────▶  CCompile      ◀─────  Cc                   │
+│  protoc    ────────▶  Protoc        ◀─────  Buf                  │
+└────────────────────────────────┬─────────────────────────────────┘
+                                 │ asks to run a program
+                                 ▼
+Cidery.Core, which knows no language and no tool
+┌──────────────────────────────────────────────────────────────────┐
+│  Runner      skips a program, runs it, or shows it in a plan     │
+│  Workspace   where the files are, and what is in them            │
+│  Artifacts   the types of what goes from one step to the next    │
+└──────────────┬───────────────────────────────┬───────────────────┘
+               │ starts                        │ reads and writes
+               ▼                               ▼
+     programs on your PATH           .cidery/
+     emela, rolldown, cc, buf        what the steps made, and of what (.key)
+```
+
 `Cidery.Core` has the steps that need no tool: `exec`, `install_as`, `write_to`, `show`, `show_path`.
 
 ## Start
