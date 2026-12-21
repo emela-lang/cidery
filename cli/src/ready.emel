@@ -18,7 +18,7 @@ import Pipelines.{Pipeline, inside}
 pub fn compilers() -> String fails StepFailed uses { Runner } {
   runner <- Runner
   ["emela", "cc"].map(|program| {
-    "#{runner.ask(program, Command.new(program, ["--version"])).stdout |> Bytes.decode_utf8}"
+    "#{runner.ask(program, Command.new(program, ["--version"]), None).stdout |> Bytes.decode_utf8}"
   }).join("\n")
 }
 

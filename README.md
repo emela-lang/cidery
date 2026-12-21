@@ -236,6 +236,17 @@ $ bundle.mjs                        node
 `✓` is made, `=` is still good, `$` is a program that starts, and `✗` is what failed. Each line makes
 sense by itself, so steps that run at the same time may write in any order.
 
+On a terminal, the steps that run now are below these lines, with a spinner and the time so far. They
+are drawn again in place, and go away when the step ends (Ctrl-C leaves the last ones):
+
+```
+✓ main.mjs          ← app           emela        js, from 1 file
+⠹ bundle.mjs        ← main.mjs      rolldown     0.7s
+⠹ main              ← main.c        cc           0.7s
+```
+
+A file, a pipe and a terminal with `TERM=dumb` get only the lines that stay.
+
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
 `FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
 
@@ -324,7 +335,7 @@ turns a failure into `StepFailed`:
 | `Runner` | For |
 |---|---|
 | `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. For options of the pipeline, pass one through `with_options` of `Cidery.Core.Options` |
-| `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
+| `build(step, request, from)`, `ask(step, request, from)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered, and shows that it runs if `from` is the file it is about |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |
 | `run(step, request, program, what)` | A program that runs for its output |

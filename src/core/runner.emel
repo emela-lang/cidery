@@ -13,7 +13,7 @@ import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
 import Core.Plan
 import Core.Plan.{Create, Keep, Node, Replace, Source, Start}
-import Core.Progress.{Broken, Done, Kept, Progress, Started, file_name}
+import Core.Progress.{Broken, Done, Kept, Progress, Started, file_name, working}
 import Core.Tool
 import Core.Workspace
 import Core.Workspace.{File, StepFailed, Workspace}
@@ -29,8 +29,8 @@ pub effect Runner {
   ## and whose output the next steps need. Follow it with `compiled`.
   suspend fn build(step: String, request: Request, from: File) -> () fails StepFailed
   ## `build` for a compiler that answers on its standard output. An exit code other than 0 is not a
-  ## failure.
-  suspend fn ask(step: String, request: Request) -> Output fails StepFailed
+  ## failure. `from` is the file that the question is about, if it may take long enough to show.
+  suspend fn ask(step: String, request: Request, from: Option[File]) -> Output fails StepFailed
   ## Runs `request`, which is or starts `program`, for what it writes to its standard streams. `what`
   ## is a short form of it.
   suspend fn run(step: String, request: Request, program: File, what: String) -> Output
@@ -109,7 +109,7 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       # A tool that fails may leave half a file, which must not look finished.
       forget(step, out)
       make_parent(step, out)
-      Tool.run(step, request) escape {
+      working(file_name(out), names(from), step, || Tool.run(step, request)) escape {
         StepFailed(step:, message:) -> {
           progress.step(Broken, file_name(out), names(from), step, "")
           fail StepFailed(step:, message:)
@@ -123,18 +123,29 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   }
 
   suspend fn build(step, request, from, resume) {
-    Tool.run(step, request) escape {
+    ws <- Workspace
+    name = file_name(ws.locate(from))
+    working(name, "", step, || Tool.run(step, request)) escape {
       StepFailed(step:, message:) -> {
-        ws <- Workspace
         progress <- Progress
-        progress.step(Broken, file_name(ws.locate(from)), "", step, "")
+        progress.step(Broken, name, "", step, "")
         fail StepFailed(step:, message:)
       }
     }
     resume(())
   }
 
-  suspend fn ask(step, request, resume) { resume(Tool.output(step, request)) }
+  suspend fn ask(step, request, from, resume) {
+    resume(
+      from match {
+        Some(from) -> {
+          ws <- Workspace
+          working(file_name(ws.locate(from)), "", step, || Tool.output(step, request))
+        }
+        None -> Tool.output(step, request)
+      },
+    )
+  }
 
   suspend fn run(step, request, program, what, resume) {
     if self.planning {
@@ -155,7 +166,7 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
     } else {
       progress <- Progress
       progress.step(Started, what, "", step, "")
-      resume(Tool.output(step, request))
+      resume(working(what, "", step, || Tool.output(step, request)))
     }
   }
 
@@ -200,7 +211,15 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
     resume(())
   }
 
-  fn last(show) { if self.planning { EXIT_SUCCESS } else { show() } }
+  fn last(show) {
+    if self.planning {
+      EXIT_SUCCESS
+    } else {
+      progress <- Progress
+      progress.clear()
+      show()
+    }
+  }
 }
 
 # ---- What a file was made of ----

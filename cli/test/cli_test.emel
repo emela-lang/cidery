@@ -69,7 +69,7 @@ handler Fake: EmelaCompile {
   suspend fn c(_source, resume) {
     ws <- Workspace
     runner <- Runner
-    _ = runner.ask("emela", Command.new("emela", ["compile"]))
+    _ = runner.ask("emela", Command.new("emela", ["compile"]), None)
     resume(
       CUnit(
         dir: ws.file("out"),
