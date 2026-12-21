@@ -14,6 +14,9 @@ pub type Executable(file: File)
 
 pub type WasmComponent(file: File)
 
+## A directory with the files of a web site, as a server gives them out.
+pub type Site(file: File)
+
 impl JsModule: Artifact {
   fn file(artifact) {
     if artifact.needs == [] { artifact.file } else { Workspace.with_id(artifact.file, None) }
@@ -25,5 +28,9 @@ impl Executable: Artifact {
 }
 
 impl WasmComponent: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+impl Site: Artifact {
   fn file(artifact) { artifact.file }
 }

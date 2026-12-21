@@ -1,0 +1,77 @@
+import Std.FileSystem.{FileSystem}
+
+import Cidery.Core.Options.{Directory, Reading}
+import Cidery.Core.Testing.{Seen, exited, observe}
+import Cidery.Core.Workspace.{StepFailed, Workspace}
+
+import Lib.{ViteCli, vite_build, vite_project}
+
+const FILES: List[(String, String)] = [("./app/index.html", ""), ("./app/src/a.js", "1")]
+
+## Builds `path` twice. Between that, a source changes if `change`.
+fn build(
+  args: List[String],
+  files: List[(String, String)],
+  path: String,
+  reads: List[Reading],
+  code: Int,
+  change: Bool,
+) -> Seen {
+  answers = [("vite", exited(code, "", "bad config\n"))]
+  observe(args, files, answers, || {
+    with ViteCli(program: "vite", args: ["--mode", "staging"], reads:) {
+      (|| {
+        ws <- Workspace
+        fs <- FileSystem
+        once = || ws.locate((vite_project(path) |> vite_build).file)
+        first = once()
+        # What Vite would have made.
+        fs.create_directory(first) escape { _ -> panic("cannot make") }
+        if change { fs.write_text("./app/src/a.js", "2") escape { _ -> panic("cannot write") } }
+        once()
+      })() escape { StepFailed(step:, message:) -> "#{step}: #{message}" }
+    }
+  })
+}
+
+fn builds(seen: Seen) -> List[String] {
+  seen.commands.filter(|command| command.contains(" build "))
+}
+
+@test
+fn vite_makes_a_site_in_the_workspace() {
+  seen = build([], FILES, "app", [], 0, False)
+  assert seen.result.starts_with("./out/vite-") && seen.result.ends_with("/dist")
+  out = seen.result.split("./").drop(1).join("./")
+  command = "vite build ./app --outDir ../#{out} --emptyOutDir --mode staging"
+  # Nothing tells what it reads, so it runs each time.
+  assert builds(seen) == [command, command]
+}
+
+@test
+fn the_vite_of_the_project_comes_first() {
+  local = "./app/node_modules/.bin/vite"
+  seen = build([], FILES.append([(local, "")]), "app", [], 0, False)
+  assert builds(seen).all(|command| command.starts_with("#{local} build ./app "))
+}
+
+@test
+fn with_reads_it_runs_when_they_have_changed() {
+  assert builds(build([], FILES, "app", [Directory("./app")], 0, False)).length() == 1
+  assert builds(build([], FILES, "app", [Directory("./app")], 0, True)).length() == 2
+}
+
+@test
+fn a_plan_does_not_build() {
+  seen = build(["plan"], FILES, "app", [], 0, False)
+  assert seen.commands == []
+  assert seen.printed.contains("dist")
+}
+
+@test
+fn what_is_wrong_is_the_failure() {
+  assert build([], FILES, "app", [], 1, False).result == "vite: bad config"
+  assert build([], [], "app", [], 0, False).result.contains("`app` is not a project of Vite")
+  above = build([], [("../app/index.html", "")], "../app", [], 0, False)
+  assert above.result.contains("is not below the working directory")
+}

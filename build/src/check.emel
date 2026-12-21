@@ -12,6 +12,7 @@ const POMES: List[String] = [
   "examples/protobuf/app",
   "presses/js",
   "presses/protobuf",
+  "presses/vite",
 ]
 
 fn main() {
