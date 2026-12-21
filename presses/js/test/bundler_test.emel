@@ -1,7 +1,7 @@
 import Std.Command.{Output}
 import Std.FileSystem.{FileSystem}
 
-import Bundler.{Bundler, BunBuildCli, EsbuildCli, RolldownCli, WebpackCli, bundle}
+import Bundler.{BUN_BUILD, Bundler, BundlerCli, BundlerTool, ESBUILD, ROLLDOWN, WEBPACK, bundle}
 import Cidery.Core.Artifacts.{JsModule}
 import Cidery.Core.Runner.{Runner}
 import Modules.{js_file}
@@ -19,7 +19,7 @@ fn outcome() -> String uses { Bundler, FileSystem, Runner, Workspace } {
 @test
 fn rolldown_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with RolldownCli(program: "rolldown", minify: True, args: ["--sourcemap"], reads: []) {
+    with BundlerCli(BundlerTool(minify: True, args: ["--sourcemap"], reads: [], ..ROLLDOWN)) {
       outcome()
     }
   })
@@ -30,7 +30,7 @@ fn rolldown_is_started_with_its_arguments() {
 @test
 fn esbuild_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with EsbuildCli(program: "esbuild", minify: False, args: [], reads: []) { outcome() }
+    with BundlerCli(BundlerTool(minify: False, args: [], reads: [], ..ESBUILD)) { outcome() }
   })
   flags = "--platform=node --format=esm --log-level=warning"
   assert seen.commands == ["esbuild ./in/main.mjs --bundle --outfile=#{seen.result} #{flags}"]
@@ -39,7 +39,7 @@ fn esbuild_is_started_with_its_arguments() {
 @test
 fn bun_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with BunBuildCli(program: "bun", minify: True, args: [], reads: []) { outcome() }
+    with BundlerCli(BundlerTool(minify: True, args: [], reads: [], ..BUN_BUILD)) { outcome() }
   })
   flags = "--target=node --format=esm --minify"
   assert seen.commands == ["bun build ./in/main.mjs --outfile=#{seen.result} #{flags}"]
@@ -48,7 +48,7 @@ fn bun_is_started_with_its_arguments() {
 @test
 fn webpack_is_started_with_its_arguments() {
   seen = observe([], [("./in/main.mjs", "")], [], || {
-    with WebpackCli(program: "webpack", minify: False, args: [], reads: []) { outcome() }
+    with BundlerCli(BundlerTool(minify: False, args: [], reads: [], ..WEBPACK)) { outcome() }
   })
   dir = seen.result.split("/bundle.mjs").join("")
   place = "--entry ./in/main.mjs --output-path #{dir} --output-filename bundle.mjs"
@@ -59,7 +59,7 @@ fn webpack_is_started_with_its_arguments() {
 
 fn failed(output: Output) -> Seen {
   observe([], [("./in/main.mjs", "")], [("esbuild", output)], || {
-    with EsbuildCli(program: "esbuild", minify: True, args: [], reads: []) { outcome() }
+    with BundlerCli(BundlerTool(minify: True, args: [], reads: [], ..ESBUILD)) { outcome() }
   })
 }
 
@@ -73,7 +73,7 @@ fn what_the_bundler_wrote_is_the_failure() {
 fn runs(args: List[String], reads: List[Reading]) -> Int {
   files = [("./in/main.mjs", ""), ("options.json", "1")]
   observe([], files, [], || {
-    with EsbuildCli(program: "esbuild", minify: True, args:, reads:) {
+    with BundlerCli(BundlerTool(minify: True, args:, reads:, ..ESBUILD)) {
       (|| {
         ws <- Workspace
         fs <- FileSystem

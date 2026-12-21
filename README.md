@@ -77,8 +77,8 @@ pipelines next to Cidery:
 | [`presses/vite`](presses/vite) | `CideryVite` | `Vite` | `vite_project`, `vite_build` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
-Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
-`Rolldown`. `Emela` has no privilege: it uses `Cidery.Core` as a press in another Pome does.
+Each has a handler for other options, such as `BundlerCli(BundlerTool(minify: False, ..ROLLDOWN))` in
+place of `Rolldown`. `Emela` has no privilege: it uses `Cidery.Core` as a press in another Pome does.
 
 A press has steps, roles and tools:
 
@@ -446,11 +446,12 @@ wrote; a change of the source that does not change the output, such as a comment
   variable that such a file reads:
 
   ```emela
-  RolldownCli(
-    program: "rolldown",
-    minify: True,
-    args: ["--config", "rolldown.config.mjs"],
-    reads: [Contents("rolldown.config.mjs"), Variable("MODE")],
+  BundlerCli(
+    BundlerTool(
+      args: ["--config", "rolldown.config.mjs"],
+      reads: [Contents("rolldown.config.mjs"), Variable("MODE")],
+      ..ROLLDOWN,
+    ),
   )
   ```
 
@@ -491,7 +492,12 @@ import `Cidery<Tool>`. [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) a
 file, and `presses/js/src/host.emel` has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
 handler that runs the tool, and a layer with the usual options.
 
-The handler does not start the tool itself. It asks `Runner`, which plans, caches, shows the step and
+For a tool that makes one file, the handler calls `make_file` of `Cidery.Core.CommandLine`, with the
+arguments that [`tool`](#a-tool-without-a-press) takes. When several tools fill a role, describe each as
+a value and write one handler for all, as `presses/js/src/bundler.emel` does: another bundler is a
+`BundlerTool` and a layer.
+
+For anything else, the handler does not start the tool itself. It asks `Runner`, which plans, caches, shows the step and
 turns a failure into `StepFailed`:
 
 | `Runner` | For |

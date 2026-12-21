@@ -28,17 +28,20 @@ bundler, from your PATH:
 
 | `with` | Other options |
 |---|---|
-| `Rolldown` | `RolldownCli(program:, minify:, args:, reads:)` |
-| `Esbuild` | `EsbuildCli(program:, minify:, args:, reads:)` |
-| `BunBuild` | `BunBuildCli(program:, minify:, args:, reads:)` |
-| `Webpack`, with webpack-cli | `WebpackCli(program:, minify:, args:, reads:)` |
+| `Rolldown` | `BundlerCli(BundlerTool(..., ..ROLLDOWN))` |
+| `Esbuild` | `BundlerCli(BundlerTool(..., ..ESBUILD))` |
+| `BunBuild` | `BundlerCli(BundlerTool(..., ..BUN_BUILD))` |
+| `Webpack`, with webpack-cli | `BundlerCli(BundlerTool(..., ..WEBPACK))` |
+
+Write only what is not the usual, such as `BundlerCli(BundlerTool(minify: False, ..ROLLDOWN))`. The
+fields are `program`, `minify`, `args` and `reads`.
 
 `args` are added to the command line. `reads` is what the bundler reads because of them: files, such as
 `Contents("rolldown.config.mjs")` for the one of `--config`, and environment variables, such as
 `Variable("MODE")`. Without the files, it then always runs. Both are of `Cidery.Core.Options`.
 `NODE_ENV`, `NODE_OPTIONS` and `NODE_PATH` are always looked at.
 
-For another bundler, write a handler of `Bundler` with `bundle_with`. It has to find packages in
+For another bundler, write a `BundlerTool` with a `step` and a `command` of its own. It has to find packages in
 `node_modules`. Rollup does so only with a plugin: without it, it leaves the import in the bundle and
 reports success.
 
