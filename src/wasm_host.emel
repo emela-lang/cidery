@@ -3,7 +3,7 @@
 import Std.Command
 import Std.Command.{Output}
 
-import Core.Kinds.{WasmComponent}
+import Core.Artifacts.{WasmComponent}
 import Core.Progress.{file_name}
 import Core.Runner.{Runner}
 import Core.Workspace.{StepFailed, Workspace}

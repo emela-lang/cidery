@@ -4,7 +4,7 @@ import Std.Process.{Stderr}
 
 import Cidery.CCompile.{CCompile, CUnit, Cc}
 import Cidery.Emela.{Checked, CompileFailed, EmelaCompile, Tests}
-import Cidery.Core.Kinds.{JsModule, WasmComponent}
+import Cidery.Core.Artifacts.{JsModule, WasmComponent}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Testing.{exited, observe}
 import Cidery.Core.Workspace.{StepFailed, Workspace}

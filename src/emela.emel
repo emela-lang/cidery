@@ -12,7 +12,7 @@ import Std.Path
 
 import CCompile.{CUnit}
 import Core.Generated.{Generated}
-import Core.Kinds.{Artifact, JsModule, WasmComponent}
+import Core.Artifacts.{Artifact, JsModule, WasmComponent}
 import Core.Progress.{Broken, Progress, file_name}
 import Core.Runner.{Runner}
 import Core.Tool

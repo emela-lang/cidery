@@ -1,4 +1,4 @@
-# For the tests of plugins: pipelines whose programs do not start.
+# For the tests of presses: pipelines whose programs do not start.
 
 import Std.Bytes
 import Std.Clock.{Clock}

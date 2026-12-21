@@ -1,5 +1,5 @@
-# Who may import whom. A tool or a language is a plugin, and `Cidery.Core` knows none of them. A plugin
-# in another Pome needs only `Cidery.Core`.
+# Who may import whom. A tool or a language comes from a press, and `Cidery.Core` knows none of
+# them. A press in another Pome needs only `Cidery.Core`.
 
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Process}
@@ -20,14 +20,14 @@ fn others(dir: String, allowed: List[String]) -> List[String] uses { FileSystem 
 }
 
 @test
-fn core_imports_no_plugin() {
+fn core_imports_no_press() {
   with Process { assert others("src/core", ["Std.", "Blush", "Core."]) == [] }
 }
 
 @test
-fn the_plugins_in_other_pomes_need_only_core() {
+fn the_presses_in_other_pomes_need_only_core() {
   with Process {
-    ["plugins/js/src", "plugins/protobuf/src"].each(|dir| {
+    ["presses/js/src", "presses/protobuf/src"].each(|dir| {
       cidery = others(dir, []).filter(|line| line.contains("import Cidery."))
       assert cidery != []
       assert cidery.filter(|line| !line.contains("import Cidery.Core.")) == []
@@ -36,7 +36,7 @@ fn the_plugins_in_other_pomes_need_only_core() {
 }
 
 @test
-fn no_plugin_imports_emela() {
+fn no_press_imports_emela() {
   with Process {
     importing = others("src", []).filter(|line| {
       line.ends_with("import Emela") || line.contains("import Emela.")

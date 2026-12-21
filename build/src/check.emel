@@ -10,8 +10,8 @@ const POMES: List[String] = [
   "examples/pipelines",
   "examples/protobuf",
   "examples/protobuf/app",
-  "plugins/js",
-  "plugins/protobuf",
+  "presses/js",
+  "presses/protobuf",
 ]
 
 fn main() {

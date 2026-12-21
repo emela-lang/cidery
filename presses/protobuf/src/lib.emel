@@ -7,7 +7,7 @@ import Std.FileSystem.{FileSystem}
 import Std.Json
 
 import Cidery.Core.Generated.{Generated}
-import Cidery.Core.Kinds.{Artifact}
+import Cidery.Core.Artifacts.{Artifact}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{File, StepFailed, Workspace, files_under}
 
