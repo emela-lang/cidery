@@ -5,6 +5,7 @@ import Std.Command.{Exited, Output, Signaled}
 import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 
 import Core.Artifacts.{Artifact}
+import Core.Progress.{Progress}
 import Core.Runner.{Runner}
 import Core.Workspace.{Workspace}
 
@@ -21,9 +22,11 @@ pub fn show_path[A: Artifact](artifact: A) -> ExitCode uses { Runner, Workspace 
 }
 
 ## Prints what a program wrote, and gives its exit code.
-pub fn show(output: Output) -> ExitCode uses { Runner, Stderr } {
+pub fn show(output: Output) -> ExitCode uses { Progress, Runner, Stderr } {
   runner <- Runner
+  progress <- Progress
   err <- Stderr
+  progress.clear()
   err.print(text(output.stderr))
   runner.last(|| {
     out <- Stdout

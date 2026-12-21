@@ -6,6 +6,3 @@ targets = ["js", "native"]
 
 [dependencies]
 "github.com/emela-lang/blush" = "v0.1.0"
-
-[replace]
-"github.com/emela-lang/blush" = { path = "../blush" }

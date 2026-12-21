@@ -118,8 +118,8 @@ my-app/
     src/bundle.emel
 ```
 
-Until there is a release, `[replace]` in `build/Pome.toml` points to clones of this repository and of [Blush](https://github.com/emela-lang/blush), which styles
-the output. `[external]` allows Cidery to ask whether the output is a terminal:
+Until there is a release, `[replace]` in `build/Pome.toml` points to a clone of this repository.
+`[external]` allows Cidery to ask whether the output is a terminal:
 
 ```toml
 [pome]
@@ -132,7 +132,6 @@ emela = "0.29.2"
 "github.com/emela-lang/cidery/presses/js" = "v0.1.0"
 
 [replace]
-"github.com/emela-lang/blush" = { path = "../../blush" }
 "github.com/emela-lang/cidery" = { path = "../../cidery" }
 "github.com/emela-lang/cidery/presses/js" = { path = "../../cidery/presses/js" }
 
@@ -237,6 +236,17 @@ $ bundle.mjs                        node
 
 `✓` is made, `=` is still good, `$` is a program that starts, and `✗` is what failed. Each line makes
 sense by itself, so steps that run at the same time may write in any order.
+
+On a terminal, the steps that run now are below these lines, with a spinner and the time so far. They
+are drawn again in place, and go away when the step ends (Ctrl-C leaves the last ones):
+
+```
+✓ main.mjs          ← app           emela        js, from 1 file
+⠹ bundle.mjs        ← main.mjs      rolldown     0.7s
+⠹ main              ← main.c        cc           0.7s
+```
+
+A file, a pipe and a terminal with `TERM=dumb` get only the lines that stay.
 
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
 `FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
@@ -366,7 +376,7 @@ turns a failure into `StepFailed`:
 |---|---|
 | `make(step, request, inputs, options, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. `options` (`Cidery.Core.Options`) has the options of the pipeline and the environment variables that change what the tool makes, or is `NO_OPTIONS`. Its `starts` are the programs that the tool starts in turn, such as a plugin |
 | `make_directory(step, request, inputs, options, out)` | A tool that makes the files in the directory `out`, such as a generator of code. As `make`, but it runs in a plan when something has changed, because the next steps need the files. `out` is empty when the tool starts. It fails if `out` has files that no step made |
-| `build(step, request, from)`, `ask(step, request)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered |
+| `build(step, request, from)`, `ask(step, request, from)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered, and shows that it runs if `from` is the file it is about |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |
 | `run(step, request, program, what)` | A program that runs for its output |

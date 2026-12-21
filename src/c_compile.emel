@@ -97,7 +97,7 @@ fn files_of(program: String, args: List[String], unit: CUnit) -> List[String]
   runner <- Runner
   dir = ws.locate(unit.dir)
   ask = List.flatten([unit.flags, ["-MM"], unit.sources, args])
-  output = runner.ask("cc", Command.in_dir(Command.new(program, ask), dir))
+  output = runner.ask("cc", Command.in_dir(Command.new(program, ask), dir), None)
   if Command.success(output) {
     dependencies(output.stdout |> Bytes.decode_utf8 |> Option.or("")).map(
       |file| if file.starts_with("/") { file } else { Path.join(dir, file) },

@@ -230,7 +230,11 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
   suspend fn check_format(source, resume) {
     ws <- Workspace
     runner <- Runner
-    output = runner.ask("emela", Command.new(self.program, ["fmt", "--check", ws.locate(source)]))
+    output = runner.ask(
+      "emela",
+      Command.new(self.program, ["fmt", "--check", ws.locate(source)]),
+      Some(source),
+    )
     if !Command.success(output) {
       names = output.stdout |> Bytes.decode_utf8 |> Option.or("") |> String.trim
       if names == "" { Tool.expect("emela", output) }
@@ -264,7 +268,7 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
 fn formatted(program: String, text: String) -> String fails StepFailed uses { Runner } {
   runner <- Runner
   request = Command.new(program, ["fmt", "-"]) |> Command.with_stdin(Bytes.encode_utf8(text))
-  output = runner.ask("emela", request)
+  output = runner.ask("emela", request, None)
   Tool.expect("emela", output)
   output.stdout |> Bytes.decode_utf8 |> Option.or("")
 }
@@ -387,7 +391,7 @@ fn ask(program: String, source: File, args: List[String]) -> Answer
   uses { Progress, Runner, Workspace } {
   runner <- Runner
   progress <- Progress
-  output = runner.ask("emela", Command.new(program, ["compiler", ..args]))
+  output = runner.ask("emela", Command.new(program, ["compiler", ..args]), Some(source))
   text = output.stdout |> Bytes.decode_utf8 |> Option.or("")
   if String.trim(text) == "" {
     # A compiler without `emela compiler`, or one that crashed.

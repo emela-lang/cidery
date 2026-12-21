@@ -1,0 +1,45 @@
+# Lines at the end of the output of a terminal that are drawn again in place. This module knows
+# nothing of Cidery: it makes the text to write, and what the lines say is up to its caller.
+#
+# After a drawing the cursor is at the start of the first line. So taking the lines away needs no
+# count of them, and there is nothing to remember between two drawings.
+
+const CSI: String = "\u{1b}["
+
+## The frames of a spinner.
+const FRAMES: List[String] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+## How long a frame of the spinner stays, in milliseconds.
+pub const FRAME: Int = 80
+
+## The most lines to draw. The cursor cannot go back to a line that has left the screen.
+const MOST: Int = 8
+
+## Takes the lines away. What is written next goes where they were.
+pub const ERASE: String = "\r#{CSI}J"
+
+## Draws `lines` in place of the ones before. A line that is wider than the terminal is cut there
+## (`?7l`) and does not wrap, so a line is always one row.
+pub fn draw(lines: List[String]) -> String {
+  lines = shorten(lines)
+  if lines == [] {
+    ERASE
+  } else {
+    rows = lines.map(|line| "#{line}#{CSI}K").join("\n")
+    up = if lines.length() == 1 { "" } else { "#{CSI}#{lines.length() - 1}A" }
+    "\r#{CSI}?7l#{rows}#{CSI}J#{CSI}?7h\r#{up}"
+  }
+}
+
+## The frame of a spinner that turns since `ms` milliseconds.
+pub fn spinner(ms: Int64) -> String {
+  FRAMES.get(Int64.to_int(ms / Int64.from_int(FRAME)) % FRAMES.length()).or("")
+}
+
+fn shorten(lines: List[String]) -> List[String] {
+  if lines.length() <= MOST {
+    lines
+  } else {
+    lines.take(MOST - 1).append(["  and #{lines.length() - MOST + 1} more"])
+  }
+}

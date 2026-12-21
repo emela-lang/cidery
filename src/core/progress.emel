@@ -1,10 +1,19 @@
 # What people see while a pipeline runs, on standard error. Standard output has only the result.
 
+import Std.Clock.{Clock}
+import Std.Duration
+import Std.Env.{Env}
+import Std.Instant
+import Std.Instant.{Instant}
 import Std.Process.{Stderr}
+import Std.Queue.{Queue}
+import Std.Task
 
 import Blush
 import Blush.{Colored, Ink, Plain, bold, color, dim, green, magenta, pad_end, red}
 
+import Core.Live
+import Core.Live.{ERASE, FRAME}
 import Core.Terminal.{Terminal}
 
 pub effect Progress {
@@ -13,9 +22,25 @@ pub effect Progress {
   ## `step` has made `what` out of `from`, or what else `mark` says. `from` is `""` if it does not
   ## matter, and `about` is a detail or `""`.
   fn step(mark: Mark, what: String, from: String, step: String, about: String) -> ()
+  ## Whether the steps that run now are shown, on lines that are drawn again. Without it, the fns
+  ## below do nothing. Use them through `working`.
+  fn live() -> Bool
+  ## `job` runs from now on. It is shown by the next `redraw`.
+  fn begin(job: Job) -> ()
+  ## `job` has ended.
+  fn end(job: Job) -> ()
+  ## Draws the jobs that run now again.
+  fn redraw() -> ()
+  ## Takes the lines of the jobs away until the next `redraw`, for other output.
+  fn clear() -> ()
 }
 
+## A step that runs since `start`.
+pub type Job(what: String, from: String, step: String, start: Instant) derive Eq
+
 pub enum Mark {
+  ## The step runs. `frame` is the one of its spinner.
+  Working(frame: String)
   ## The step has made its file.
   Done
   ## The file of the step is still good.
@@ -26,27 +51,67 @@ pub enum Mark {
   Broken
 }
 
-## Writes to standard error, with styles if it is a terminal.
-pub handler ProgressToStderr(styled: Bool): Progress {
+## Writes to standard error, with styles if it is a terminal. On a terminal, the steps that run now
+## are below the log. The queue has one value, the list of those steps: taking it and putting it back
+## does not suspend, so no other step sees it in between.
+pub handler ProgressToStderr(styled: Bool, live: Bool): Progress {
   init() {
     terminal <- Terminal
-    Self(styled: Blush.wanted(terminal.stderr()))
+    env <- Env
+    Self(
+      styled: Blush.wanted(terminal.stderr()),
+      live: terminal.stderr() && env.get("TERM") != Some("dumb"),
+    )
   }
 
   fn warnings(rendered) {
     err <- Stderr
-    err.print(rendered)
+    err.print("#{if self.live { ERASE } else { "" }}#{rendered}")
   }
 
   fn step(mark, what, from, step, about) {
     err <- Stderr
-    err.print_line(
-      if self.styled {
-        with Colored { line(mark, what, from, step, about) }
-      } else {
-        with Plain { line(mark, what, from, step, about) }
-      },
+    text = styled_line(self.styled, mark, what, from, step, about)
+    err.print("#{if self.live { ERASE } else { "" }}#{text}\n")
+  }
+
+  fn live() { self.live }
+
+  fn begin(job) {
+    queue <- Queue[List[Job]]
+    _ = queue.try_offer(queue.poll().or([]).append([job]))
+  }
+
+  fn end(job) {
+    queue <- Queue[List[Job]]
+    _ = queue.try_offer(without(queue.poll().or([]), job))
+    err <- Stderr
+    err.print(ERASE)
+  }
+
+  fn redraw() {
+    queue <- Queue[List[Job]]
+    clock <- Clock
+    err <- Stderr
+    now = clock.now()
+    jobs = queue.poll().or([])
+    _ = queue.try_offer(jobs)
+    err.print(
+      Live.draw(
+        jobs.map(|job| {
+          ms = Duration.to_milliseconds(Instant.since(now, job.start))
+          mark = Working(frame: Live.spinner(ms))
+          styled_line(self.styled, mark, job.what, job.from, job.step, seconds(ms))
+        }),
+      ),
     )
+  }
+
+  fn clear() {
+    if self.live {
+      err <- Stderr
+      err.print(ERASE)
+    }
   }
 }
 
@@ -55,6 +120,100 @@ pub handler Silent: Progress {
   fn warnings(_rendered) { () }
 
   fn step(_mark, _what, _from, _step, _about) { () }
+
+  fn live() { False }
+
+  fn begin(_job) { () }
+
+  fn end(_job) { () }
+
+  fn redraw() { () }
+
+  fn clear() { () }
+}
+
+# ---- Steps that run now ----
+
+## Does `work`, and shows it with a spinner until it ends, if people see it. `what` is what `step`
+## makes out of `from`. Work that ends before the first frame is not shown.
+pub fn working[A, E, R](
+  what: String,
+  from: String,
+  step: String,
+  work: fn() -> A fails E uses { R },
+) -> A
+  fails E
+  uses { Async, Clock, Progress, R } {
+  progress <- Progress
+  if progress.live() {
+    clock <- Clock
+    with Shown(job: Job(what:, from:, step:, start: clock.now())), tasks = Task.Group {
+      _ = tasks.start(spin)
+      work()
+    }
+  } else {
+    work()
+  }
+}
+
+## Draws until it is interrupted.
+fn spin() -> () uses { Clock, Progress } {
+  clock <- Clock
+  progress <- Progress
+  clock.sleep(FRAME)
+  progress.redraw()
+  spin()
+}
+
+## A job that is shown until the end of the with, however it ends.
+effect Row {
+  fn job() -> Job
+}
+
+handler Shown(job: Job): Row {
+  init(job: Job) {
+    progress <- Progress
+    progress.begin(job)
+    Self(job:)
+  }
+
+  release {
+    progress <- Progress
+    progress.end(self.job)
+  }
+
+  fn job() { self.job }
+}
+
+## `jobs` without the first one that is `job`: two steps may look the same.
+fn without(jobs: List[Job], job: Job) -> List[Job] {
+  jobs match {
+    []                                 -> []
+    [first, ..rest] where first == job -> rest
+    [first, ..rest]                    -> [first, ..without(rest, job)]
+  }
+}
+
+## `0.4s`. Unlike the time of a step that has ended, always in seconds, so that it does not jump.
+fn seconds(ms: Int64) -> String {
+  "#{ms / 1000}.#{ms % 1000 / 100}s"
+}
+
+# ---- Lines ----
+
+fn styled_line(
+  styled: Bool,
+  mark: Mark,
+  what: String,
+  from: String,
+  step: String,
+  about: String,
+) -> String {
+  if styled {
+    with Colored { line(mark, what, from, step, about) }
+  } else {
+    with Plain { line(mark, what, from, step, about) }
+  }
 }
 
 ## A line of the log: what there is now, what it was made of, and how. It makes sense by itself, so
@@ -62,10 +221,11 @@ pub handler Silent: Progress {
 pub fn line(mark: Mark, what: String, from: String, step: String, about: String) -> String
   uses { Ink } {
   (symbol, name) = mark match {
-    Done    -> ("✓" |> green |> bold, bold(what))
-    Kept    -> (dim("="), dim(what))
-    Started -> ("$" |> magenta |> bold, bold(what))
-    Broken  -> ("✗" |> red |> bold, bold(what))
+    Working(frame:) -> (color(frame, 208), bold(what))
+    Done            -> ("✓" |> green |> bold, bold(what))
+    Kept            -> (dim("="), dim(what))
+    Started         -> ("$" |> magenta |> bold, bold(what))
+    Broken          -> ("✗" |> red |> bold, bold(what))
   }
   origin = if from == "" { "" } else { dim("← #{from}") }
   tool = color(step, 208)

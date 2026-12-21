@@ -1,0 +1,126 @@
+# Lines that are drawn in place, and the steps that are shown on them.
+
+import Std.Clock.{Clock, TestClock}
+import Std.Env.{Env}
+import Std.Instant
+import Std.Process.{StderrText, TestStderr}
+import Std.Queue.{Queue}
+import Std.State
+import Std.Task
+
+import Core.Live
+import Core.Live.{ERASE}
+import Core.Progress.{Done, Job, Progress, ProgressToStderr, working}
+import Core.Terminal.{Terminal}
+
+@test
+fn the_cursor_goes_back_to_the_first_line() {
+  assert Live.draw([]) == ERASE
+  assert Live.draw(["a"]) == "\r\u{1b}[?7la\u{1b}[K\u{1b}[J\u{1b}[?7h\r"
+  assert Live.draw(["a", "b", "c"])
+    == "\r\u{1b}[?7la\u{1b}[K\nb\u{1b}[K\nc\u{1b}[K\u{1b}[J\u{1b}[?7h\r\u{1b}[2A"
+}
+
+@test
+fn many_lines_are_shortened() {
+  lines = ["1", "2", "3", "4", "5", "6", "7", "8"]
+  assert Live.draw(lines).contains("8")
+  text = Live.draw(lines.append(["9"]))
+  assert text.contains("7") && !text.contains("8\u{1b}") && text.contains("and 2 more")
+}
+
+@test
+fn the_spinner_turns() {
+  assert [0, 79, 80, 799, 800].map(|ms| Live.spinner(Int64.from_int(ms)))
+    == ["⠋", "⠋", "⠙", "⠏", "⠋"]
+}
+
+handler Screen(on: Bool): Terminal {
+  init(on: Bool) { Self(on:) }
+
+  fn stdout() { self.on }
+
+  fn stderr() { self.on }
+}
+
+handler Variables(term: String): Env {
+  init(term: String) { Self(term:) }
+
+  fn get(name) {
+    name match {
+      "TERM"     -> Some(self.term)
+      "NO_COLOR" -> Some("1")
+      _          -> None
+    }
+  }
+}
+
+## What `body` writes to standard error.
+fn written(terminal: Bool, term: String, body: fn() -> () uses { Async, Clock, Progress }) -> String
+  uses { Async } {
+  ((_, text), _) = State.run(Instant.from_unix_milliseconds(0), || {
+    State.run(StderrText(text: ""), || {
+      with (
+        TestStderr,
+        TestClock,
+        Screen(on: terminal),
+        Variables(term:),
+        Queue[List[Job]](capacity: 1),
+        ProgressToStderr,
+      ) { body() }
+    })
+  })
+  text.text
+}
+
+fn wait(what: String, ms: Int) -> () uses { Async, Clock, Progress } {
+  working(what, "", "cc", || {
+    clock <- Clock
+    clock.sleep(ms)
+  })
+}
+
+@test
+fn a_step_is_shown_while_it_runs() {
+  text = written(True, "xterm", || wait("main", 200))
+  assert text.contains("⠙ main") && text.contains("⠹ main") && text.contains("0.1s")
+  assert text.ends_with(ERASE)
+}
+
+@test
+fn a_short_step_is_not_shown() {
+  assert written(True, "xterm", || wait("main", 10)) == ERASE
+}
+
+@test
+fn steps_at_the_same_time_have_a_line_each() {
+  text = written(True, "xterm", || {
+    _ = Task.both(|| wait("one", 100), || wait("two", 300))
+  })
+  assert text.contains("one") && text.contains("two") && text.contains("\u{1b}[1A")
+  # The one that ends first leaves, and the other stays.
+  last = text.split(ERASE).reverse().get(1).or("")
+  assert last.contains("two") && !last.split("\u{1b}[?7l").last().or("").contains("one")
+}
+
+@test
+fn the_log_goes_above_the_steps() {
+  text = written(True, "xterm", || {
+    progress <- Progress
+    progress.step(Done, "main", "main.c", "cc", "1.2s")
+  })
+  assert text == "#{ERASE}✓ main              ← main.c        cc           1.2s\n"
+}
+
+@test
+fn nothing_is_drawn_without_a_terminal() {
+  body = || {
+    wait("main", 200)
+    progress <- Progress
+    progress.clear()
+    progress.step(Done, "main", "", "cc", "")
+  }
+  plain = "✓ main                              cc\n"
+  assert written(False, "xterm", body) == plain
+  assert written(True, "dumb", body) == plain
+}

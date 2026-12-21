@@ -8,7 +8,6 @@ emela = "0.29.2"
 "github.com/emela-lang/cidery/presses/js" = "v0.1.0"
 
 [replace]
-"github.com/emela-lang/blush" = { path = "../../blush" }
 "github.com/emela-lang/cidery" = { path = ".." }
 "github.com/emela-lang/cidery/presses/js" = { path = "../presses/js" }
 
