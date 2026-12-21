@@ -1,26 +1,29 @@
+import Std.Command
 import Std.FileSystem.{FileSystem}
 
-import Core.Options.{Options, with_options}
-import Core.Testing.{observe}
-import Core.Workspace
-import Core.Workspace.{StepFailed, Workspace}
+import Core.Key
+import Core.Options
+import Core.Options.{Contents, Directory, NO_OPTIONS, Options, Reading, Variable}
+import Core.Testing.{Variables, observe}
+import Core.Workspace.{StepFailed}
 
 const FILES: List[(String, String)] = [("a.config", "1"), ("b.mjs", "1"), ("/abs.config", "1")]
 
-fn options(args: List[String], reads: List[String]) -> Options {
-  Options(args:, reads:, defaults: ["default.config"])
+fn options(args: List[String], reads: List[Reading]) -> Options {
+  Options(args:, reads:, defaults: ["default.config"], ..NO_OPTIONS)
 }
 
-## The `id` of an input with the id `1` and `options`, before and after `b.mjs` has changed.
+## The key of `options`, before and after `b.mjs` has changed.
 fn ids(options: Options, files: List[(String, String)]) -> (String, String) {
   id = |change: Bool| {
     observe([], files, [], || {
       fs <- FileSystem
-      ws <- Workspace
       if change { fs.write_text("b.mjs", "2") escape { _ -> panic("cannot write") } }
       (|| {
-        input = with_options("tool", ws.made("in", Some("1")), ".", options)
-        Workspace.own_id(input).or("unknown")
+        parts = with Variables(list: []) {
+          Options.parts("tool", Command.new("tool", options.args), options)
+        }
+        parts.map(|parts| Key.render(parts)).or("unknown")
       })() escape { StepFailed(message:, ..) -> message }
     }).result
   }
@@ -29,8 +32,10 @@ fn ids(options: Options, files: List[(String, String)]) -> (String, String) {
 
 @test
 fn options_without_files_change_nothing() {
-  assert ids(options([], []), FILES) == ("1", "1")
-  assert ids(options(["--sourcemap", "--config-name=x", "--define:a=b"], []), FILES) == ("1", "1")
+  nothing = Key.render([])
+  assert ids(options([], []), FILES) == (nothing, nothing)
+  flags = ["--sourcemap", "--config-name=x", "--define:a=b"]
+  assert ids(options(flags, []), FILES) == (nothing, nothing)
 }
 
 @test
@@ -45,6 +50,8 @@ fn a_file_that_is_not_in_reads_is_unknown() {
     ["-c"],
   ].each(|args| {
     assert ids(options(args, []), FILES) == ("unknown", "unknown")
+    # A variable says nothing about files.
+    assert ids(options(args, [Variable("X")]), FILES) == ("unknown", "unknown")
   })
 }
 
@@ -57,14 +64,44 @@ fn a_file_that_the_tool_finds_by_itself_is_unknown() {
 @test
 fn files_in_reads_tell_by_their_contents() {
   args = ["--config", "a.config"]
-  (before, after) = ids(options(args, ["a.config", "b.mjs"]), FILES)
+  (before, after) = ids(options(args, [Contents("a.config"), Contents("b.mjs")]), FILES)
   assert before != after
   assert before != "unknown" && after != "unknown"
-  (before, after) = ids(options(args, ["a.config"]), FILES)
+  (before, after) = ids(options(args, [Contents("a.config")]), FILES)
+  assert before == after && before != "unknown"
+}
+
+@test
+fn a_directory_in_reads_tells_by_its_files() {
+  args = ["--config", "a.config"]
+  files = [("./a.config", "1"), ("./d/x/y", "1"), ("b.mjs", "1")]
+  (before, after) = ids(options(args, [Directory("./d")]), files)
   assert before == after && before != "unknown"
 }
 
 @test
 fn a_file_in_reads_has_to_be_there() {
-  assert ids(options([], ["none"]), FILES) == ("cannot read `none`", "cannot read `none`")
+  assert ids(options([], [Contents("none")]), FILES) == ("cannot read `none`", "cannot read `none`")
+}
+
+@test
+fn variables_tell_by_their_values() {
+  key = |list: List[(String, String)]| {
+    observe([], [], [], || {
+      with Variables(list:) {
+        parts = Options.parts(
+          "tool",
+          Command.new("tool", []),
+          options([], [Variable("X")]),
+        ) escape {
+          StepFailed(..) -> None
+        }
+        parts.map(|parts| Key.render(parts)).or("unknown")
+      }
+    }).result
+  }
+  assert key([("X", "1")]) == key([("X", "1"), ("Y", "1")])
+  assert key([("X", "1")]) != key([("X", "2")])
+  assert key([]) != key([("X", "")])
+  assert !key([("X", "secret")]).contains("secret")
 }

@@ -1,0 +1,46 @@
+# The machine that the pipeline runs on, and the files of its tools. Std reads only text and does not
+# follow links, so this is a module with external functions, as Terminal is.
+
+pub effect Machine {
+  ## The operating system and the processor, as `uname -sm` writes them: `Darwin arm64`.
+  fn platform() -> String
+  ## The file that starts as `program` in the directory `dir`, with the links to it followed. `path`
+  ## is the PATH to look in. None if there is none.
+  fn find(program: String, dir: String, path: String) -> Option[String]
+  ## Another text when the file at `path` has been written, and `""` if it cannot be looked at. The
+  ## same contents have another one on another machine.
+  fn stamp(path: String) -> String
+  ## The SHA-256 of the file at `path`, in hex. None if it cannot be read.
+  fn sha256(path: String) -> Option[String]
+}
+
+@external(js, "./machine.mjs", "platform")
+@external(c, "./machine.c", "cidery_platform")
+fn host_platform() -> String uses { ProcessHost }
+
+@external(js, "./machine.mjs", "find")
+@external(c, "./machine.c", "cidery_find")
+fn host_find(program: String, dir: String, path: String) -> String uses { ProcessHost }
+
+@external(js, "./machine.mjs", "stamp")
+@external(c, "./machine.c", "cidery_stamp")
+fn host_stamp(path: String) -> String uses { ProcessHost }
+
+@external(js, "./machine.mjs", "sha256")
+@external(c, "./machine.c", "cidery_sha256")
+fn host_sha256(path: String) -> String uses { ProcessHost }
+
+pub handler SystemMachine: Machine {
+  fn platform() { host_platform() }
+
+  fn find(program, dir, path) { present(host_find(program, dir, path)) }
+
+  fn stamp(path) { host_stamp(path) }
+
+  fn sha256(path) { present(host_sha256(path)) }
+}
+
+## The host gives `""` for nothing, since an Option does not cross to it.
+fn present(text: String) -> Option[String] {
+  if text == "" { None } else { Some(text) }
+}

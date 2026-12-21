@@ -2,8 +2,8 @@
 
 Build pipelines as [Emela](https://github.com/emela-lang/emela) programs.
 
-A pipeline is a file: a program whose `main` is a chain of steps. The steps come from plugins, and
-the `with` names the ones to use.
+A pipeline is a file: a program whose `main` is a chain of steps. The steps come from presses, and
+the `with` names the tools to use.
 
 ```emela
 import Cidery.Emela.{Emela, emela_js, emela_project}
@@ -29,7 +29,7 @@ with Local, Emela, MoonBit, Rolldown, Node {
 }
 ```
 
-A step takes the kind of thing that the one before it gives: `emela_project` makes an `EmelaProject`,
+A step takes the type of artifact that the one before it gives: `emela_project` makes an `EmelaProject`,
 `emela_js` a `JsModule`, and `cc` an `Executable`. So steps in the wrong order, such as
 `emela_js |> exec`, are a type error. `emela_project` looks for a Pome.toml or an `.emel` file, and
 refuses another path before a tool starts. `examples/pipelines`
@@ -37,7 +37,7 @@ has a file for each target, for another bundler and for tests.
 
 ## What Cidery promises
 
-- `main` is the whole pipeline. A plugin gives steps to call: it cannot add one by itself, nor change
+- `main` is the whole pipeline. A press gives steps to call: it cannot add one by itself, nor change
   another
 - A plan and a run are the same program. There is no phase of configuration before the work
 - It works in an ordinary directory, with the tools on your PATH. There is no store and no sandbox
@@ -52,10 +52,10 @@ neither is not for Cidery:
 - Getting tools and choosing their versions. See [Tools](#tools)
 - Environment variables and `.env` files
 
-## Plugins
+## Presses
 
-`Cidery.Core` has what every pipeline and every plugin needs, and knows no tool and no language. The
-tools are plugins. These come with Cidery, as modules:
+`Cidery.Core` has what every pipeline and every press needs, and knows no tool and no language. The
+tools come from presses. These come with Cidery, as modules:
 
 | Module | `with` | Steps | Needs on PATH |
 |---|---|---|---|
@@ -68,22 +68,24 @@ pipelines next to Cidery:
 
 | Pome | Module | `with` | Steps |
 |---|---|---|---|
-| [`plugins/js`](plugins/js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
+| [`presses/js`](presses/js) | `CideryJs.Bundler` | `Rolldown`, `Esbuild`, `BunBuild`, `Webpack` | `bundle` |
 | | `CideryJs.Host` | `Node`, `Bun`, `Deno` | `run_js` |
 | | `CideryJs.Modules` | | `js_file`, `with_module` |
-| [`plugins/protobuf`](plugins/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
+| [`presses/protobuf`](presses/protobuf) | `CideryProtobuf` | `Buf` | `proto_module`, `protoc_emela`, `protoc` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `MoonBit` | `moonbit_module`, `moonbit_js` |
 
 Each has a handler for other options, such as `RolldownCli(program:, minify:, args:, reads:)` in place of
-`Rolldown`. `Emela` has no privilege: it uses `Cidery.Core` as a plugin in another Pome does.
+`Rolldown`. `Emela` has no privilege: it uses `Cidery.Core` as a press in another Pome does.
 
-There are two kinds:
+A press has steps, roles and tools:
 
-- A plugin that fills a **role** brings a handler. The role is an effect with its step, such as
-  `Bundler` (`bundle`) and `JsHost` (`run_js`) of CideryJs, and `CCompile` (`cc`) and `WasmHost`
-  (`run_wasm`) of Cidery. Plugins for the same role replace each other, and a pipeline uses one
-- A plugin that adds a **language** brings its own effect and steps, named after it. Several work in
-  the same pipeline
+- A **step** is a function to call in a pipeline, such as `bundle`
+- A **role** is the effect that a step needs, such as `Bundler` for `bundle` and `JsHost` for `run_js`
+- A **tool** is what the `with` names, such as `Rolldown`. It fills a role. Tools for the same role
+  replace each other, and a pipeline uses one
+
+A press for a language has a role of its own, such as `EmelaCompile`, which `Emela` fills. So several
+languages work in the same pipeline.
 
 `Cidery.Core` has the steps that need no tool: `exec`, `install_as`, `write_to`, `show`, `show_path`.
 
@@ -127,11 +129,11 @@ emela = "0.29.2"
 
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
-"github.com/emela-lang/cidery/plugins/js" = "v0.1.0"
+"github.com/emela-lang/cidery/presses/js" = "v0.1.0"
 
 [replace]
 "github.com/emela-lang/cidery" = { path = "../../cidery" }
-"github.com/emela-lang/cidery/plugins/js" = { path = "../../cidery/plugins/js" }
+"github.com/emela-lang/cidery/presses/js" = { path = "../../cidery/presses/js" }
 
 [external]
 allow = ["github.com/emela-lang/cidery"]
@@ -175,10 +177,8 @@ cidery native
 | `cidery init [path]` | Writes `build/`, and adds `.cidery/` to `.gitignore`. The path is the one of a clone of Cidery, or `CIDERY_HOME` |
 
 It builds an executable of a pipeline the first time, and again when a source of the pipeline, of
-Cidery or of a plugin, its `Pome.toml` or its `Pome.lock` has changed, or a header that its C files
-include, or the version of `emela` or `cc`. Otherwise the executable starts without the compiler. An
-`emela` that was built from changed sources without a commit may have the same version: delete
-`.cidery` after that.
+Cidery or of a press, its `Pome.toml` or its `Pome.lock` has changed, or a header that its C files
+include, or `emela` or `cc` itself. Otherwise the executable starts without the compiler.
 
 ## Tools
 
@@ -197,8 +197,10 @@ mise install
 mise exec -- cidery bundle    # or `cidery bundle`, in a shell with `mise activate`
 ```
 
-Cidery asks a tool for its version before it takes an old result, so another version makes the file
-again, however it was installed.
+Cidery looks at a tool before it takes an old result: at the contents of the file that starts, and at
+its answer to `--version`. So another version makes the file again, however it was installed. The
+shims of mise are the same file for every version, and `--version` tells them apart. Two builds of the
+same version, as Nix may have, differ in the file.
 
 ## Plan
 
@@ -209,7 +211,7 @@ The file of the pipeline is the same:
 $ cidery plan both
 app
 ├─ = main.mjs        emela        unchanged, js, from 1 file
-│  └─ ~ bundle.mjs   bun          changed
+│  └─ ~ bundle.mjs   bun          changed: tool bun
 └─ = main.c          emela        unchanged, native, from 1 file
    └─ + main         cc           new
 ```
@@ -217,8 +219,8 @@ app
 `+` is a file to make, `~` one to make again, `=` one that stays, and `$` a program to run. `plan -v`
 has the commands as well.
 
-Only the compilers run in a plan, and they write to `.cidery`: the steps after it depend on what it
-gives. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
+Only the compilers and the generators of code run in a plan, and they write to `.cidery`: the steps
+after them depend on what they give. So a plan finds the errors of the program, and a C compiler or a bundler that is not installed.
 What a program would write is not known, and is empty in a plan.
 
 ## Output
@@ -279,10 +281,11 @@ Commit the code. The pipelines that build the app read it as any other, and need
 
 ```
 proto
-└─ ✓ 2 files          buf          protoc-gen-emela
-   └─ ~ app/src/pb    write_to     1 new, 1 removed, 1 unchanged
-           + task_v1.emel
-           - todo_v1.emel
+└─ ~ protoc-gen-emela   buf          changed: input proto
+   └─ ✓ formatted       emela
+      └─ ~ app/src/pb   write_to     1 new, 1 removed, 1 unchanged
+              + task_v1.emel
+              - todo_v1.emel
 ```
 
 `write_to` takes away the files that it wrote before and that are not made any more. It writes nothing
@@ -293,8 +296,19 @@ See `examples/protobuf`, which has its tools in a `mise.toml`.
 
 ## What runs again
 
-`cc` and `bundle` do not run when their input, their command line and the version of the tool
-(`--version`) are the same as the last time. The compiler always runs, and gives a digest of what it
+`cc`, `bundle` and `protoc` do not run when all of this is the same as the last time. A plan names
+what is not:
+
+| | |
+|---|---|
+| `input` | What the step before made |
+| `command` | The command line |
+| `tool` | The program: its file, and its `--version`. For `protoc`, the plugin as well |
+| `platform` | The operating system and the processor |
+| `env` | The environment variables that the press names, such as `SDKROOT` and `NIX_LDFLAGS` for `cc` |
+| `file`, `directory` | The files in `reads`, below |
+
+The compiler always runs, and gives a digest of what it
 wrote; a change of the source that does not change the output, such as a comment, stops there.
 
 - For C, `cc` is asked which files it reads (`cc -MM`), when the compiler does not tell: a program of
@@ -306,26 +320,53 @@ wrote; a change of the source that does not change the output, such as a comment
   `js_file`
 - A step whose `args` have `--config` or name a file always runs, because that file may read others. So
   does one of a tool that finds such a file by itself, as webpack does. With `reads`, which are all of
-  these files, it runs when one of them has changed:
+  these files, it runs when one of them has changed. `Variable("NAME")` in `reads` is an environment
+  variable that such a file reads:
 
   ```emela
   RolldownCli(
     program: "rolldown",
     minify: True,
     args: ["--config", "rolldown.config.mjs"],
-    reads: ["rolldown.config.mjs"],
+    reads: [Contents("rolldown.config.mjs"), Variable("MODE")],
   )
   ```
+
+  `Contents` and `Variable` are of `Cidery.Core.Options`, and so is `Directory("config")`, for all the
+  files in a directory
+- `protoc` looks at all the files in the directory of `proto_module`. With a `buf.yaml` in a directory
+  above, which may name others, it always runs, until `BufCli` has them in `reads`
+- An environment variable that nobody names is not looked at, and neither is what a tool starts in
+  turn, such as the `node` that runs a bundler
 - The system headers and the libraries are not looked at, nor are the `tsconfig.json` and the
   `package.json` that a bundler finds by itself, or a change made by hand in `.cidery`. Delete
   `.cidery` after those
 
-## Writing a plugin
+## Keeping `.cidery` in CI
 
-A plugin is a Pome, in any repository. It depends on Cidery and imports only `Cidery.Core`, unless it
-is for another plugin. By convention its name is `cidery-<tool>`, which makes the
+`.cidery` can go to another machine, and what is in it is used there if the table above is the same.
+Leave out `.cidery/local`: it has the digests of the tools of one machine, and is made again.
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: |
+      .cidery/*
+      !.cidery/local
+    key: cidery-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+    restore-keys: cidery-${{ runner.os }}-${{ runner.arch }}-
+```
+
+A program with C files of its own is compiled again when the project is in another directory, because
+the command line has their absolute paths. Take a `.cidery` only from where you would take an
+executable: nothing checks that its files are what the tools made.
+
+## Writing a press
+
+A press is a Pome, in any repository. It depends on Cidery and imports only `Cidery.Core`, unless it
+is for another press. By convention its name is `cidery-<tool>`, which makes the
 import `Cidery<Tool>`. [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) adds a language in one
-file, and `plugins/js/src/host.emel` has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
+file, and `presses/js/src/host.emel` has a role and the handlers that fill it. It has an effect for what it does (for a role, the one of Cidery), a
 handler that runs the tool, and a layer with the usual options.
 
 The handler does not start the tool itself. It asks `Runner`, which plans, caches, shows the step and
@@ -333,7 +374,8 @@ turns a failure into `StepFailed`:
 
 | `Runner` | For |
 |---|---|
-| `make(step, request, inputs, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. For options of the pipeline, pass one through `with_options` of `Cidery.Core.Options` |
+| `make(step, request, inputs, options, out)` | A tool that makes the file `out`. It does not run when nothing has changed, nor in a plan. `inputs` are all the files that it reads. `options` (`Cidery.Core.Options`) has the options of the pipeline and the environment variables that change what the tool makes, or is `NO_OPTIONS`. Its `starts` are the programs that the tool starts in turn, such as a plugin |
+| `make_directory(step, request, inputs, options, out)` | A tool that makes the files in the directory `out`, such as a generator of code. As `make`, but it runs in a plan when something has changed, because the next steps need the files. `out` is empty when the tool starts. It fails if `out` has files that no step made |
 | `build(step, request, from)`, `ask(step, request, from)` | A compiler, which finds out by itself what has changed. It runs in a plan as well. `ask` gives what it answered, and shows that it runs if `from` is the file it is about |
 | `write(step, from, what, about, details, work)` | A change of files of the project. A plan shows `details` and does not do the work |
 | `compiled(step, from, file, about)` | Shows what the compiler made |
@@ -341,11 +383,11 @@ turns a failure into `StepFailed`:
 
 `Workspace` opens a `File` (`locate`) and gives a directory for the output (`output`). What goes from
 one step to the next is a type with a `File` in it, such as `JsModule(file:, needs:)`, `Executable` or
-`WasmComponent` of `Cidery.Core.Kinds`. A compiler returns one with `ws.made(path, id)`, where `id` tells
-what is in the output, or `text_file(step, path)`, which makes it from the contents. The steps after
-it are cached by `id`. `needs` are the packages that a JS module imports.
+`WasmComponent` of `Cidery.Core.Artifacts`. A compiler returns one with `ws.made(path, id)`, where `id` tells
+what is in the output, or `text_file(step, path)` and `directory(step, path)`, which make it from the
+contents. The steps after it are cached by `id`. `needs` are the packages that a JS module imports.
 
-For a kind of its own, such as a project of its language, a plugin has an `opaque` type with an `impl`
+For an artifact of its own, such as a project of its language, a press has an `opaque` type with an `impl`
 of `Artifact`, and a step that looks at the path and makes one. Nobody else can.
 
 `Cidery.Core.Testing` has `observe`, which runs a pipeline without starting a program and gives the command
@@ -360,7 +402,7 @@ Cidery builds and tests itself. `build/` has its pipelines:
 
 ```sh
 cidery cli      # makes dist/cidery
-cidery test     # the tests of Cidery, its plugins and its command, on JS and native
+cidery test     # the tests of Cidery, its presses and its command, on JS and native
 cidery check    # errors and formatting in every Pome here
 ```
 

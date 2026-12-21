@@ -12,7 +12,7 @@ import Std.Path
 
 import CCompile.{CUnit}
 import Core.Generated.{Generated}
-import Core.Kinds.{Artifact, JsModule, WasmComponent}
+import Core.Artifacts.{Artifact, JsModule, WasmComponent}
 import Core.Progress.{Broken, Progress, file_name}
 import Core.Runner.{Runner}
 import Core.Tool
@@ -125,7 +125,6 @@ pub fn emela_format(generated: Generated) -> Generated
   uses { EmelaCompile } {
   emela <- EmelaCompile
   emela.format(generated)
-  generated
 }
 
 # ---- What goes in and out ----
@@ -184,8 +183,8 @@ pub effect EmelaCompile {
   suspend fn wasm_tests(source: File) -> Tests[WasmComponent] fails CompileFailed | StepFailed
   ## Fails with the names of the files that are not formatted.
   suspend fn check_format(source: File) -> () fails StepFailed
-  ## Formats the `.emel` files in place.
-  suspend fn format(files: Generated) -> () fails StepFailed
+  ## Formats the `.emel` files, into another directory with all the files.
+  suspend fn format(files: Generated) -> Generated fails StepFailed
 }
 
 ## Runs `emela compiler`. `program` is the name of `emela` on PATH or its path. `args` are added
@@ -249,17 +248,29 @@ pub handler EmelaCli(program: String, args: List[String]): EmelaCompile {
     ws <- Workspace
     runner <- Runner
     dir = ws.locate(files.dir)
-    files.names.filter(|name| name.ends_with(".emel")).each(|name| {
-      path = Path.join(dir, name)
-      # Through the standard streams: as files, only those of a project are formatted.
-      request = Command.new(self.program, ["fmt", "-"])
-        |> Command.with_stdin(Bytes.encode_utf8(read_text(path)))
-      output = runner.ask("emela", request, None)
-      Tool.expect("emela", output)
-      write_text(path, output.stdout |> Bytes.decode_utf8 |> Option.or(""))
+    # Not in place: the step that made the files does not make them again when nothing has changed, and
+    # another pipeline may take them as they are.
+    out = ws.output("emela", [self.program, "fmt", dir])
+    files.names.each(|name| {
+      text = read_text(Path.join(dir, name))
+      write_text(
+        Path.join(out, name),
+        if name.ends_with(".emel") { formatted(self.program, text) } else { text },
+      )
     })
-    resume(())
+    made = ws.made(out, None)
+    runner.did("emela", files.dir, "formatted", Some(made), "")
+    resume(Generated(dir: made, names: files.names))
   }
+}
+
+## Through the standard streams: as files, only those of a project are formatted.
+fn formatted(program: String, text: String) -> String fails StepFailed uses { Runner } {
+  runner <- Runner
+  request = Command.new(program, ["fmt", "-"]) |> Command.with_stdin(Bytes.encode_utf8(text))
+  output = runner.ask("emela", request, None)
+  Tool.expect("emela", output)
+  output.stdout |> Bytes.decode_utf8 |> Option.or("")
 }
 
 fn read_text(path: String) -> String fails StepFailed uses { FileSystem } {
@@ -271,7 +282,10 @@ fn read_text(path: String) -> String fails StepFailed uses { FileSystem } {
 
 fn write_text(path: String, text: String) -> () fails StepFailed uses { FileSystem } {
   fs <- FileSystem
-  fs.write_text(path, text) escape {
+  (|| {
+    fs.create_directory(path.split("/").reverse().drop(1).reverse().join("/"))
+    fs.write_text(path, text)
+  })() escape {
     _ -> fail StepFailed(step: "emela", message: "cannot write `#{path}`")
   }
 }

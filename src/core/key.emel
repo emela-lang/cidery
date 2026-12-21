@@ -1,0 +1,55 @@
+# What a file was made of, as the text that is kept next to it. The file is made again when the text
+# would be another one.
+#
+# It has nothing of the machine that it was written on, besides its platform, so a `.cidery` can go to
+# another machine. The values are digests, because a variable may hold a secret.
+
+import Core.Workspace
+
+## Something that a file is made of: what it is, for people, and a text that is another one when it has
+## changed.
+pub type Part(label: String, value: String) derive Eq, Show
+
+## The first line. Another number makes every file again, for a Cidery that finds more or fewer parts.
+const HEAD: String = "# Written by Cidery, for keys of version 2. Do not edit."
+
+pub fn render(parts: List[Part]) -> String {
+  lines = parts.map(|Part(label:, value:)| "#{Workspace.digest([value])} #{label}\n")
+  "#{HEAD}\n#{lines.join("")}"
+}
+
+## The labels of what is not the same in the texts `before` and `after`, or is only in one of them.
+## `[]` if `before` is of another version.
+pub fn changed(before: String, after: String) -> List[String] {
+  if before.starts_with(HEAD) {
+    old = lines(before)
+    new = lines(after)
+    only = |some: List[String], others: List[String]| {
+      some.filter(|line| !others.any(|other| other == line)).map(label)
+    }
+    only(new, old).append(only(old, new)).fold([], |labels: List[String], label| {
+      if labels.any(|other| other == label) { labels } else { labels.append([label]) }
+    })
+  } else {
+    []
+  }
+}
+
+fn lines(text: String) -> List[String] {
+  text.split("\n").drop(1).filter(|line| line != "")
+}
+
+fn label(line: String) -> String {
+  line.split(" ").drop(1).join(" ")
+}
+
+@test
+fn the_parts_that_changed_are_named() {
+  a = Part(label: "input a b.c", value: "1")
+  env = Part(label: "env X", value: "")
+  assert changed(render([a, env]), render([a, env])) == []
+  assert changed(render([a]), render([Part(value: "2", ..a)])) == ["input a b.c"]
+  assert changed(render([a]), render([a, env])) == ["env X"]
+  assert changed(render([a, env]), render([a])) == ["env X"]
+  assert changed("text of another version", render([a])) == []
+}

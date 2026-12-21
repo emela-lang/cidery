@@ -4,15 +4,17 @@ import Std.Bytes
 import Std.Command
 import Std.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
-import Std.Process.{EXIT_FAILURE, StdoutText, TestStdout}
+import Std.Process.{EXIT_FAILURE, Stdout, StdoutText, TestStdout}
 import Std.Queue.{Queue}
 import Std.State.{State}
 
 import Blush.{Plain}
 import Core.Progress.{Silent}
 import Core.Runner.{RunOrPlan, Runner}
-import Core.Testing.{Arguments, Stopped}
+import Core.Options.{NO_OPTIONS, Options, Variable}
+import Core.Testing.{Arguments, Installed, Stopped, Variables}
 import Core.Plan.{Node}
+import Core.Workspace
 import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
@@ -53,6 +55,19 @@ fn observe(
 ## Makes `o/x` with `arg`, out of an input with the identity `id`.
 fn make(args: List[String], version: String, arg: String, id: Option[String]) -> ()
   uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  make_on("1", [], args, version, arg, id)
+}
+
+## `make` with the `build` of the tool that is installed, and with the environment variables `env`.
+fn make_on(
+  build: String,
+  env: List[(String, String)],
+  args: List[String],
+  version: String,
+  arg: String,
+  id: Option[String],
+) -> ()
+  uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
   with (
     TestStdout,
     Arguments(list: args),
@@ -60,6 +75,8 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     Stopped,
     Silent,
     Maker(version:),
+    Installed(build:),
+    Variables(list: env),
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
     RunOrPlan,
@@ -67,7 +84,8 @@ fn make(args: List[String], version: String, arg: String, id: Option[String]) ->
     ws <- Workspace
     runner <- Runner
     request = Command.new("tool", [arg, "./o/x"])
-    (|| { _ = runner.make("tool", request, [ws.made("in", id)], "./o/x") })() escape {
+    options = Options(reads: [Variable("X")], ..NO_OPTIONS)
+    (|| { _ = runner.make("tool", request, [ws.made("in", id)], options, "./o/x") })() escape {
       StepFailed(..) -> ()
     }
   }
@@ -108,6 +126,36 @@ fn another_version_of_the_tool_makes_it_again() {
 }
 
 @test
+fn another_build_of_the_same_version_makes_it_again() {
+  again = |other: String| {
+    observe([|| build("a", Some("1")), || make_on(other, [], [], "1", "a", Some("1"))])
+  }
+  (ran, _) = again("1")
+  assert ran.length() == 1
+  (ran, _) = again("2")
+  assert ran.length() == 2
+}
+
+@test
+fn a_variable_that_the_tool_reads_makes_it_again() {
+  again = |env: List[(String, String)]| {
+    observe([|| build("a", Some("1")), || make_on("1", env, [], "1", "a", Some("1"))])
+  }
+  (ran, _) = again([("X", "2")])
+  assert ran.length() == 2
+  (ran, _) = again([("Y", "2")])
+  assert ran.length() == 1
+}
+
+@test
+fn a_plan_names_what_has_changed() {
+  (_, text) = observe(
+    [|| build("a", Some("1")), || make_on("2", [("X", "2")], ["plan"], "1", "b", Some("1"))],
+  )
+  assert text == "~ x   tool         changed: command, tool tool, env X\n"
+}
+
+@test
 fn an_unknown_input_is_always_made() {
   (ran, _) = observe([|| build("a", None), || build("a", None)])
   assert ran.length() == 2
@@ -140,7 +188,7 @@ fn a_plan_tells_what_a_run_would_do() {
   )
   assert ran == ["a ./o/x"]
   new = "+ x   tool         new\n"
-  assert text == "#{new}#{new}= x   tool         unchanged\n~ x   tool         changed\n"
+  assert text == "#{new}#{new}= x   tool         unchanged\n~ x   tool         changed: input in\n"
 }
 
 @test
@@ -167,6 +215,8 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
           Stopped,
           Silent,
           Maker(version: "1"),
+          Installed(build: "1"),
+          Variables(list: []),
           LocalWorkspace(root: "o"),
         ) {
           with Queue[Node](capacity: 10), RunOrPlan {
@@ -179,4 +229,98 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
     ],
   )
   assert text == ""
+}
+
+## Makes the directory `o/d` with the file `name` in it, out of the input `id`.
+fn make_directory(args: List[String], name: String, id: String) -> ()
+  uses { Async, FileSystem, State[List[String]], State[StdoutText] } {
+  with (
+    TestStdout,
+    Arguments(list: args),
+    Plain,
+    Stopped,
+    Silent,
+    Maker(version: "1"),
+    Installed(build: "1"),
+    Variables(list: []),
+    LocalWorkspace(root: "o"),
+    Queue[Node](capacity: 10),
+    RunOrPlan,
+  ) {
+    ws <- Workspace
+    runner <- Runner
+    request = Command.new("tool", ["a", "./o/d/#{name}"])
+    options = Options(starts: ["plugin"], ..NO_OPTIONS)
+    out <- Stdout
+    (|| {
+      _ = runner.make_directory("tool", request, [ws.made("in", Some(id))], options, "./o/d")
+    })() escape { StepFailed(message:, ..) -> out.print("#{message}\n") }
+  }
+}
+
+fn show_files(dir: String) -> () uses { FileSystem, State[StdoutText] } {
+  with TestStdout {
+    out <- Stdout
+    out.print("#{Workspace.files_under(dir).join(" ")}\n")
+  }
+}
+
+@test
+fn a_directory_is_not_made_again_out_of_the_same() {
+  (ran, _) = observe([|| make_directory([], "x", "1"), || make_directory([], "x", "1")])
+  assert ran == ["a ./o/d/x"]
+  (ran, _) = observe([|| make_directory([], "x", "1"), || make_directory([], "x", "2")])
+  assert ran.length() == 2
+}
+
+@test
+fn nothing_of_an_earlier_run_stays_in_a_directory() {
+  (_, text) = observe(
+    [
+      || make_directory([], "x", "1"),
+      || {
+        fs <- FileSystem
+        (|| {
+          fs.create_directory("./o/d/deep/er")
+          fs.write_text("./o/d/deep/er/z", "old")
+          fs.write_text("./o/d/.hidden", "old")
+        })() escape { _ -> panic("cannot write") }
+      },
+      || make_directory([], "y", "2"),
+      || show_files("./o/d"),
+      || {
+        fs <- FileSystem
+        assert !fs.exists("./o/d/.hidden")
+      },
+    ],
+  )
+  assert text == "y\n"
+}
+
+@test
+fn a_directory_that_no_step_made_is_not_emptied() {
+  (ran, text) = observe(
+    [
+      || {
+        fs <- FileSystem
+        (|| {
+          fs.create_directory("./o/d")
+          fs.write_text("./o/d/mine", "mine")
+        })() escape { _ -> panic("cannot write") }
+      },
+      || make_directory([], "x", "1"),
+      || show_files("./o/d"),
+    ],
+  )
+  assert ran == []
+  assert text == "`./o/d` has files that no step made: move them away\nmine\n"
+}
+
+@test
+fn a_plan_makes_a_directory_for_the_steps_after_it() {
+  (ran, text) = observe(
+    [|| make_directory(["plan"], "x", "1"), || make_directory(["plan"], "x", "1")],
+  )
+  assert ran == ["a ./o/d/x"]
+  assert text == "+ d   tool         new\n= d   tool         unchanged\n"
 }

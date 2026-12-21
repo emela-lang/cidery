@@ -1,5 +1,5 @@
-# Whether people see the output. Std has no way to ask, so this is the only module of Cidery with
-# external functions, and the reason for `[external]` in the Pome.toml of a project of pipelines.
+# Whether people see the output. Std has no way to ask, so this module has external
+# functions. They and those of Machine are the reason for `[external]` in the Pome.toml of a project of pipelines.
 
 import Std.Env.{Env}
 

@@ -4,7 +4,7 @@ import Std.Process.{Stderr}
 
 import Cidery.CCompile.{CCompile, CUnit, Cc}
 import Cidery.Emela.{Checked, CompileFailed, EmelaCompile, Tests}
-import Cidery.Core.Kinds.{JsModule, WasmComponent}
+import Cidery.Core.Artifacts.{JsModule, WasmComponent}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Testing.{exited, observe}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
@@ -91,7 +91,7 @@ handler Fake: EmelaCompile {
 
   suspend fn check_format(_source, resume) { resume(()) }
 
-  suspend fn format(_files, resume) { resume(()) }
+  suspend fn format(files, resume) { resume(files) }
 
   suspend fn wasm_tests(_source, _resume) { fail StepFailed(step: "fake", message: "no tests") }
 }
@@ -105,11 +105,11 @@ handler Unheard: Stderr {
 ## How often the pipeline is compiled when the pipeline is started, `change` happens, and it is started
 ## again.
 fn builds(change: fn() -> () uses { FileSystem }) -> Int {
-  builds_with("1", change)
+  builds_with(Some("1"), change)
 }
 
 ## `builds`, where the second start is with the compilers `next`. The first is with "1".
-fn builds_with(next: String, change: fn() -> () uses { FileSystem }) -> Int {
+fn builds_with(next: Option[String], change: fn() -> () uses { FileSystem }) -> Int {
   files = [
     ("./build/src/a.emel", "1"),
     ("build/Pome.toml", "1"),
@@ -124,7 +124,7 @@ fn builds_with(next: String, change: fn() -> () uses { FileSystem }) -> Int {
   observe([], files, [("cc", exited(0, "host.o: /host.c /host.h\n", ""))], || {
     with Fake, Cc, Unheard {
       (|| {
-        _ = Ready.executable(pipeline, "build", "1", || ())
+        _ = Ready.executable(pipeline, "build", Some("1"), || ())
         change()
         Ready.executable(pipeline, "build", next, || ())
       })() escape {
@@ -148,7 +148,8 @@ fn an_executable_is_built_again_when_it_has_to_be() {
   assert builds(|| write("build/Pome.lock")) == 2
   assert builds(|| write("/host.c")) == 2
   assert builds(|| write("/host.h")) == 2
-  assert builds_with("2", || ()) == 2
+  assert builds_with(Some("2"), || ()) == 2
+  assert builds_with(None, || ()) == 2
   assert builds(|| write("unrelated.emel")) == 1
 }
 

@@ -1,7 +1,7 @@
 [pome]
-name = "github.com/emela-lang/cidery/plugins/protobuf"
+name = "github.com/emela-lang/cidery/presses/js"
 version = "0.1.0"
-module = "CideryProtobuf"
+module = "CideryJs"
 emela = "0.29.2"
 targets = ["js", "native"]
 

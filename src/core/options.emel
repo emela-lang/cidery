@@ -2,36 +2,80 @@
 # `--config`. Nothing tells what such a file reads in turn, so a step with one always runs, until the
 # pipeline says what there is to look at.
 
+import Std.Command.{Request}
+import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
+import Core.Key.{Part}
+import Core.Machine.{Machine}
 import Core.Workspace
-import Core.Workspace.{File, StepFailed, Workspace, text_file}
+import Core.Workspace.{StepFailed, Workspace, text_file}
 
-## `args` are added to the command line of the tool, and run in the directory of the tool.
+## Something that a tool reads besides its input and its command line.
+pub enum Reading {
+  ## The text file at `path`, relative to the working directory of the pipeline.
+  Contents(path: String)
+  ## All the files in the directory `path`.
+  Directory(path: String)
+  ## The environment variable `name`.
+  Variable(name: String)
+}
+  derive Eq, Show
+
+## `args` are what the pipeline added to the command line of the tool.
 ##
-## `reads` are all the files that the tool reads because of its options, relative to the working
-## directory of the pipeline: the one of `--config`, and those that it imports. `[]` says nothing about
-## them.
+## `reads` are the environment variables that change what the tool makes, and all the files that it
+## reads because of its options: the one of `--config`, and those that it imports. Without `Contents`
+## or `Directory`, it says nothing about files.
 ##
 ## `defaults` are the files that the tool reads without an option, if they are there.
-pub type Options(args: List[String], reads: List[String], defaults: List[String])
+##
+## `starts` are the programs that the tool starts in turn, such as the plugin of a compiler, as names on
+## PATH or paths. Another version of one makes the file again.
+##
+## Write one as `Options(args: ..., ..NO_OPTIONS)`: there may be more fields later.
+pub type Options(
+  args: List[String],
+  reads: List[Reading],
+  defaults: List[String],
+  starts: List[String],
+)
 
-## `input`, as something that has changed when a file in `options.reads` has. If `reads` is `[]` and the
-## tool reads a file because of its options, nothing tells what is in it. The tool runs in `dir`.
-pub fn with_options(step: String, input: File, dir: String, options: Options) -> File
+## For a tool that reads only its input.
+pub const NO_OPTIONS: Options = Options(args: [], reads: [], defaults: [], starts: [])
+
+## What the tool of `request` reads because of `options`. None if it reads a file because of them, and
+## `options.reads` has none.
+pub fn parts(step: String, request: Request, options: Options) -> Option[List[Part]]
   fails StepFailed
-  uses { FileSystem, Workspace } {
-  if options.reads != [] {
-    ids = options.reads.filter_map(|path| Workspace.own_id(text_file(step, path)))
-    id = Workspace.own_id(input).map(|id| {
-      Workspace.digest(List.flatten([[id], options.reads, ids]))
-    })
-    Workspace.with_id(input, id)
-  } else if names_a_file(options, dir) {
-    Workspace.with_id(input, None)
+  uses { Env, FileSystem, Machine, Workspace } {
+  files = options.reads.filter_map(|reading| {
+    reading match {
+      Contents(path:)  -> Some(path)
+      Directory(path:) -> Some(path)
+      Variable(..)     -> None
+    }
+  })
+  if files == [] && names_a_file(options, request.dir.or(".")) {
+    None
   } else {
-    input
+    env <- Env
+    Some(
+      options.reads.filter_map(|reading| {
+        reading match {
+          Contents(path:) -> {
+            id = Workspace.own_id(text_file(step, path)).or("")
+            Some(Part(label: "file #{path}", value: id))
+          }
+          Directory(path:) -> {
+            id = Workspace.own_id(Workspace.directory(step, path)).or("")
+            Some(Part(label: "directory #{path}", value: id))
+          }
+          Variable(name:) -> env.get(name).map(|value| Part(label: "env #{name}", value:))
+        }
+      }),
+    )
   }
 }
 

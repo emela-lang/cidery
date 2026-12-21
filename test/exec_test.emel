@@ -1,5 +1,5 @@
 import Core.Exec.{exec, install_as}
-import Core.Kinds.{Executable}
+import Core.Artifacts.{Executable}
 import Core.Testing.{Seen, observe}
 import Core.Workspace.{StepFailed, Workspace}
 

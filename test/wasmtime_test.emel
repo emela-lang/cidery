@@ -1,6 +1,6 @@
 import WasmHost.{WasmtimeCli, run_wasm}
 import Core.Report
-import Core.Kinds.{WasmComponent}
+import Core.Artifacts.{WasmComponent}
 import Core.Testing.{exited, observe}
 import Core.Workspace.{StepFailed, Workspace}
 

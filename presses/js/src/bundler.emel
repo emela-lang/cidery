@@ -8,8 +8,8 @@ import Std.Command
 import Std.FileSystem.{FileSystem}
 import Std.Path
 
-import Cidery.Core.Kinds.{Artifact, JsModule}
-import Cidery.Core.Options.{Options, with_options}
+import Cidery.Core.Artifacts.{Artifact, JsModule}
+import Cidery.Core.Options.{NO_OPTIONS, Options, Reading, Variable}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}
 
@@ -37,22 +37,28 @@ pub layer Webpack { WebpackCli(program: "webpack", minify: True, args: [], reads
 
 # ---- With other options ----
 #
-# `args` are added at the end of the command line. `reads` are the files that the bundler reads because
-# of them, such as the one of `--config`. Without `reads`, a bundler with such a file always runs.
+# `args` are added at the end of the command line. `reads` is what the bundler reads because of them:
+# the files, such as the one of `--config`, and the environment variables besides VARIABLES. Without
+# the files, a bundler with such an option always runs.
+
+## The environment variables that every bundler reads, or the JS host that runs it.
+const VARIABLES: List[Reading] = ["NODE_ENV", "NODE_OPTIONS", "NODE_PATH"].map(
+  |name| Variable(name:),
+)
 
 pub handler RolldownCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
   suspend fn bundle(entry, resume) {
     flags = ["--platform", "node", "--format", "esm", ..flag(self.minify, "--minify")]
-    options = Options(args: self.args, reads: self.reads, defaults: [])
+    options = Options(args: self.args, reads: self.reads, ..NO_OPTIONS)
     resume(
       bundle_with("rolldown", self.program, entry, options, |path, out| {
         List.flatten([[path, "--file", out], flags, self.args])
@@ -65,9 +71,9 @@ pub handler EsbuildCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
@@ -78,7 +84,7 @@ pub handler EsbuildCli(
       "--log-level=warning",
       ..flag(self.minify, "--minify"),
     ]
-    options = Options(args: self.args, reads: self.reads, defaults: [])
+    options = Options(args: self.args, reads: self.reads, ..NO_OPTIONS)
     resume(
       bundle_with("esbuild", self.program, entry, options, |path, out| {
         List.flatten([[path, "--bundle", "--outfile=#{out}"], flags, self.args])
@@ -91,15 +97,15 @@ pub handler BunBuildCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
   suspend fn bundle(entry, resume) {
     flags = ["--target=node", "--format=esm", ..flag(self.minify, "--minify")]
-    options = Options(args: self.args, reads: self.reads, defaults: ["bunfig.toml"])
+    options = Options(args: self.args, reads: self.reads, defaults: ["bunfig.toml"], ..NO_OPTIONS)
     resume(
       bundle_with("bun", self.program, entry, options, |path, out| {
         List.flatten([["build", path, "--outfile=#{out}"], flags, self.args])
@@ -123,16 +129,16 @@ pub handler WebpackCli(
   program: String,
   minify: Bool,
   args: List[String],
-  reads: List[String],
+  reads: List[Reading],
 ): Bundler {
-  init(program: String, minify: Bool, args: List[String], reads: List[String]) {
+  init(program: String, minify: Bool, args: List[String], reads: List[Reading]) {
     Self(program:, minify:, args:, reads:)
   }
 
   suspend fn bundle(entry, resume) {
     format = ["--target", "node22", "--output-module", "--output-library-type", "module"]
     mode = ["--mode", "production", ..flag(!self.minify, "--no-optimization-minimize")]
-    options = Options(args: self.args, reads: self.reads, defaults: WEBPACK_CONFIGS)
+    options = Options(args: self.args, reads: self.reads, defaults: WEBPACK_CONFIGS, ..NO_OPTIONS)
     resume(
       bundle_with("webpack", self.program, entry, options, |path, out| {
         (dir, file) = split_path(out)
@@ -158,8 +164,9 @@ pub fn bundle_with(
   runner <- Runner
   path = ws.locate(entry.file)
   out = Path.join(ws.output(step, [program, ..args(path, "bundle.mjs")]), "bundle.mjs")
-  input = with_options(step, Artifact.file(entry), ".", options)
-  file = runner.make(step, Command.new(program, args(path, out)), [input], out)
+  options = Options(reads: VARIABLES.append(options.reads), ..options)
+  request = Command.new(program, args(path, out))
+  file = runner.make(step, request, [Artifact.file(entry)], options, out)
   JsModule(file:, needs: [])
 }
 

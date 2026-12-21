@@ -6,11 +6,11 @@ targets = ["js", "native"]
 
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
-"github.com/emela-lang/cidery/plugins/protobuf" = "v0.1.0"
+"github.com/emela-lang/cidery/presses/protobuf" = "v0.1.0"
 
 [replace]
 "github.com/emela-lang/cidery" = { path = "../.." }
-"github.com/emela-lang/cidery/plugins/protobuf" = { path = "../../plugins/protobuf" }
+"github.com/emela-lang/cidery/presses/protobuf" = { path = "../../presses/protobuf" }
 
 [external]
 allow = ["github.com/emela-lang/cidery"]

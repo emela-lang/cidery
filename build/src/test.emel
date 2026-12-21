@@ -1,4 +1,4 @@
-# Runs the tests of Cidery, its plugins and its command.
+# Runs the tests of Cidery, its presses and its command.
 
 import Cidery.CCompile.{Cc, cc}
 import Cidery.Emela.{Emela, emela_c_tests, emela_js_tests, emela_project}
@@ -13,10 +13,10 @@ fn main() {
       [
         (". on js", on_js(".")),
         (". on native", on_native(".")),
-        ("plugins/js on js", on_js("plugins/js")),
-        ("plugins/js on native", on_native("plugins/js")),
-        ("plugins/protobuf on js", on_js("plugins/protobuf")),
-        ("plugins/protobuf on native", on_native("plugins/protobuf")),
+        ("presses/js on js", on_js("presses/js")),
+        ("presses/js on native", on_native("presses/js")),
+        ("presses/protobuf on js", on_js("presses/protobuf")),
+        ("presses/protobuf on native", on_native("presses/protobuf")),
         ("cli on native", on_native("cli")),
       ],
     )

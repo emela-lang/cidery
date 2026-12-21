@@ -1,8 +1,9 @@
-# For the tests of plugins: pipelines whose programs do not start.
+# For the tests of presses: pipelines whose programs do not start.
 
 import Std.Bytes
 import Std.Clock.{Clock}
 import Std.Command.{Command, Exited, Output, Request}
+import Std.Env.{Env}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
 import Std.Instant
 import Std.Process.{Args, StdoutText, TestStdout}
@@ -11,6 +12,7 @@ import Std.State.{State}
 
 import Blush.{Plain}
 
+import Core.Machine.{Machine}
 import Core.Plan.{Node}
 import Core.Progress.{Progress, Silent}
 import Core.Runner.{RunOrPlan, Runner}
@@ -26,7 +28,7 @@ pub fn observe(
   args: List[String],
   files: List[(String, String)],
   answers: List[(String, Output)],
-  body: fn() -> String uses { FileSystem, Progress, Runner, Workspace },
+  body: fn() -> String uses { FileSystem, Machine, Progress, Runner, Workspace },
 ) -> Seen {
   (((result, commands), printed), _) = State.run(TestFiles(files:, directories: ["."]), || {
     State.run(StdoutText(text: ""), || {
@@ -34,6 +36,8 @@ pub fn observe(
         with TestFileSystem, Arguments(list: args), Stopped, TestStdout, Plain, Silent {
           with (
             Answering(answers:),
+            Variables(list: []),
+            Installed(build: "1"),
             LocalWorkspace(root: "out"),
             Queue[Node](capacity: 100),
             RunOrPlan,
@@ -61,6 +65,26 @@ pub handler Arguments(list: List[String]): Args {
   fn get(index) { self.list.get(index) }
 
   fn list() { self.list }
+}
+
+## The environment variables of the program.
+pub handler Variables(list: List[(String, String)]): Env {
+  init(list: List[(String, String)]) { Self(list:) }
+
+  fn get(name) { self.list.find(|(key, _)| key == name).map(|(_, value)| value) }
+}
+
+## A machine that has every program, in `/bin`. Another `build` is another file for each of them.
+pub handler Installed(build: String): Machine {
+  init(build: String) { Self(build:) }
+
+  fn platform() { "Test cpu" }
+
+  fn find(program, _dir, _path) { Some("/bin/#{program}") }
+
+  fn stamp(_path) { self.build }
+
+  fn sha256(path) { Some("#{path} #{self.build}") }
 }
 
 ## A clock on which no time passes.

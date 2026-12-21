@@ -20,12 +20,12 @@ pub fn files(home: String) -> List[(String, String)] {
 
     [dependencies]
     "github.com/emela-lang/cidery" = "v0.1.0"
-    "github.com/emela-lang/cidery/plugins/js" = "v0.1.0"
+    "github.com/emela-lang/cidery/presses/js" = "v0.1.0"
 
     # Until there is a release of Cidery.
     [replace]
     "github.com/emela-lang/cidery" = { path = "#{from}" }
-    "github.com/emela-lang/cidery/plugins/js" = { path = "#{from}/plugins/js" }
+    "github.com/emela-lang/cidery/presses/js" = { path = "#{from}/presses/js" }
 
     [external]
     allow = ["github.com/emela-lang/cidery"]

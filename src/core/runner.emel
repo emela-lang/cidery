@@ -5,12 +5,26 @@ import Std.Bytes
 import Std.Clock.{Clock}
 import Std.Duration
 import Std.Duration.{Duration}
+import Std.Env.{Env}
 import Std.Instant
 import Std.Command.{Command, Exited, Output, Request}
-import Std.FileSystem.{FileSystem}
+import Std.FileSystem.{
+  DirectoryNotEmpty,
+  FileAccessDenied,
+  FileNotFound,
+  FileSystem,
+  FileSystemFailure,
+  NotADirectory,
+}
+import Std.Path
 import Std.Queue.{Queue}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
+import Core.Key
+import Core.Key.{Part}
+import Core.Machine.{Machine}
+import Core.Options
+import Core.Options.{Options}
 import Core.Plan
 import Core.Plan.{Create, Keep, Node, Replace, Source, Start}
 import Core.Progress.{Broken, Done, Kept, Progress, Started, file_name, working}
@@ -22,9 +36,27 @@ pub effect Runner {
   ## A pipeline starts with `file`.
   suspend fn start(file: File) -> ()
   ## Runs `request`, which makes the file `out` out of `inputs`. Everything the program reads is in
-  ## `inputs` or in `request`.
-  suspend fn make(step: String, request: Request, inputs: List[File], out: String) -> File
-    fails StepFailed
+  ## `inputs`, in `request` or in `options`.
+  suspend fn make(
+    step: String,
+    request: Request,
+    inputs: List[File],
+    options: Options,
+    out: String,
+  ) -> File fails StepFailed
+  ## Runs `request`, which makes the files in the directory `out` out of `inputs`, in a plan as well,
+  ## since the next steps need the files. It does not run when nothing has changed. Everything the
+  ## program reads is as in `make`.
+  ##
+  ## `out` is empty when the program starts, so nothing of an earlier run stays. It fails if `out` has
+  ## files that no step made.
+  suspend fn make_directory(
+    step: String,
+    request: Request,
+    inputs: List[File],
+    options: Options,
+    out: String,
+  ) -> File fails StepFailed
   ## Runs `request`, in a plan as well. For a compiler, which finds out by itself what has changed,
   ## and whose output the next steps need. Follow it with `compiled`.
   suspend fn build(step: String, request: Request, from: File) -> () fails StepFailed
@@ -54,14 +86,20 @@ pub effect Runner {
   fn last(show: fn() -> ExitCode uses { Stdout }) -> ExitCode
 }
 
-## Uncached is a file that is there, and whose inputs are not all known.
-enum Change { New, Changed, Unchanged, Uncached }
+enum Change {
+  New
+  ## `parts` are the ones that are not the same, if they are known.
+  Changed(parts: List[String])
+  Unchanged
+  ## The file is there, and what it is made of is not all known.
+  Uncached
+}
   derive Eq
 
 ## Runs the programs. With the argument `plan` it shows what it would run instead, as a tree when the
 ## pipeline has ended, and with `plan -v` the commands as well.
 ##
-## What a file was made of is kept next to it, in a file that ends with `.key`.
+## What a file was made of is kept next to it, in a file that ends with `.key` (Key).
 pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   init() {
     args <- Args
@@ -86,14 +124,9 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
     resume(())
   }
 
-  suspend fn make(step, request, inputs, out, resume) {
+  suspend fn make(step, request, inputs, options, out, resume) {
     ws <- Workspace
-    ids = inputs.filter_map(|input| Workspace.own_id(input))
-    key = if ids.length() == inputs.length() {
-      Some("#{ids}\n#{request}\n#{version(step, request)}")
-    } else {
-      None
-    }
+    key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
     change = change(out, key)
     from = inputs.map(|input| ws.locate(input))
     if self.planning {
@@ -104,20 +137,36 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       progress.step(Kept, file_name(out), names(from), step, "unchanged")
     } else {
       progress <- Progress
-      clock <- Clock
-      start = clock.now()
       # A tool that fails may leave half a file, which must not look finished.
       forget(step, out)
       make_parent(step, out)
-      working(file_name(out), names(from), step, || Tool.run(step, request)) escape {
-        StepFailed(step:, message:) -> {
-          progress.step(Broken, file_name(out), names(from), step, "")
-          fail StepFailed(step:, message:)
-        }
-      }
+      spent = work(step, request, from, out)
       remember(step, out, key)
-      spent = time(Instant.since(clock.now(), start))
       progress.step(Done, file_name(out), names(from), step, spent)
+    }
+    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
+  }
+
+  suspend fn make_directory(step, request, inputs, options, out, resume) {
+    ws <- Workspace
+    progress <- Progress
+    key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
+    change = change(out, key)
+    from = inputs.map(|input| ws.locate(input))
+    if change == Unchanged {
+      if !self.planning {
+        progress.step(Kept, file_name(out), names(from), step, "unchanged")
+      }
+    } else {
+      make_parent(step, out)
+      make_empty(step, out)
+      spent = work(step, request, from, out)
+      remember(step, out, key)
+      if !self.planning { progress.step(Done, file_name(out), names(from), step, spent) }
+    }
+    if self.planning {
+      details = if self.commands && change != Unchanged { [words(request)] } else { [] }
+      plan(file_node(step, change, from, out, "", details))
     }
     resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
   }
@@ -173,10 +222,15 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   suspend fn compiled(step, from, file, about, resume) {
     ws <- Workspace
     out = ws.locate(file)
-    key = Workspace.own_id(file)
+    key = Workspace.own_id(file).map(|id| Key.render([Part(label: "output", value: id)]))
     source = ws.locate(from)
     if self.planning {
-      plan(file_node(step, change(out, key), [source], out, about, []))
+      # The compiler has run, and does not tell what has changed.
+      change = change(out, key) match {
+        Changed(..) -> Changed(parts: [])
+        other       -> other
+      }
+      plan(file_node(step, change, [source], out, about, []))
     } else {
       progress <- Progress
       remember(step, out, key)
@@ -222,20 +276,75 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   }
 }
 
+## Runs `request`, which makes `out` out of `from`, and gives the time that it took.
+fn work(step: String, request: Request, from: List[String], out: String) -> String
+  fails StepFailed
+  uses { Async, Clock, Command, Progress } {
+  progress <- Progress
+  clock <- Clock
+  start = clock.now()
+  working(file_name(out), names(from), step, || Tool.run(step, request)) escape {
+    StepFailed(step:, message:) -> {
+      progress.step(Broken, file_name(out), names(from), step, "")
+      fail StepFailed(step:, message:)
+    }
+  }
+  time(Instant.since(clock.now(), start))
+}
+
 # ---- What a file was made of ----
+
+## Everything that `request` makes its file of. None if it is not all known.
+fn parts(step: String, request: Request, inputs: List[File], options: Options) -> Option[List[Part]]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  ws <- Workspace
+  machine <- Machine
+  known = inputs.filter_map(|input| {
+    Workspace.own_id(input).map(|id| Part(label: "input #{file_name(ws.locate(input))}", value: id))
+  })
+  if known.length() < inputs.length() {
+    None
+  } else {
+    Options.parts(step, request, options).and_then(|read| {
+      identities(step, request, options.starts).map(|tools| {
+        List.flatten(
+          [
+            known,
+            [Part(label: "command", value: "#{request}")],
+            tools,
+            [Part(label: "platform", value: machine.platform())],
+            read,
+          ],
+        )
+      })
+    })
+  }
+}
+
+## The program of `request` and the ones that it `starts`. None if one of them is not known.
+fn identities(step: String, request: Request, starts: List[String]) -> Option[List[Part]]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  programs = [request.program, ..starts]
+  known = programs.filter_map(|program| {
+    Tool.identity(step, Request(program:, ..request)).map(|tool| {
+      Part(label: "tool #{file_name(program)}", value: tool)
+    })
+  })
+  if known.length() < programs.length() { None } else { Some(known) }
+}
 
 ## Whether `out` has to be made.
 fn change(out: String, key: Option[String]) -> Change uses { FileSystem } {
   fs <- FileSystem
   before = (|| Some(fs.read_text(key_file(out))))() escape { _ -> None }
-  if !fs.exists(out) || before == None {
-    New
-  } else if key == None {
-    Uncached
-  } else if before == key {
-    Unchanged
-  } else {
-    Changed
+  (before, key) match {
+    (None, _)                                     -> New
+    _ where !fs.exists(out)                       -> New
+    (_, None)                                     -> Uncached
+    (Some(before), Some(key)) where before == key -> Unchanged
+    (Some(before), Some(key))                     -> Changed(parts: Key.changed(before, key))
   }
 }
 
@@ -259,6 +368,38 @@ fn make_parent(step: String, out: String) -> () fails StepFailed uses { FileSyst
   }
 }
 
+## Makes the directory `out` without anything in it. Its key goes to `""` before that, so what is in it
+## does not look finished, and is known to be of a step if the program then fails.
+fn make_empty(step: String, out: String) -> () fails StepFailed uses { FileSystem } {
+  fs <- FileSystem
+  cannot = || StepFailed(step:, message: "cannot make `#{out}` empty")
+  if fs.exists(out) {
+    there = fs.list_directory(out) escape { _ -> fail cannot() }
+    if there != [] && !fs.exists(key_file(out)) {
+      fail StepFailed(step:, message: "`#{out}` has files that no step made: move them away")
+    }
+    remember(step, out, None)
+    there.each(|name| remove_all(Path.join(out, name)) escape { _ -> fail cannot() })
+  } else {
+    remember(step, out, None)
+  }
+  fs.create_directory(out) escape { _ -> fail cannot() }
+}
+
+## Removes what is at `path`, and of a link only the link: what it leads to may be of someone else.
+fn remove_all(path: String) -> ()
+  fails FileNotFound | FileAccessDenied | NotADirectory | DirectoryNotEmpty | FileSystemFailure
+  uses { FileSystem } {
+  fs <- FileSystem
+  # A link is removed by the first try, so only a real directory is looked into.
+  fs.remove(path) escape {
+    DirectoryNotEmpty(..) -> {
+      fs.list_directory(path).each(|name| remove_all(Path.join(path, name)))
+      fs.remove(path)
+    }
+  }
+}
+
 ## Without a key, `""`: the file is there, and is made again the next time.
 fn remember(step: String, out: String, key: Option[String]) -> ()
   fails StepFailed
@@ -271,12 +412,6 @@ fn remember(step: String, out: String, key: Option[String]) -> ()
 
 fn key_file(out: String) -> String {
   "#{out}.key"
-}
-
-## What the tool says about itself, so that another version of it makes the file again.
-fn version(step: String, request: Request) -> String fails StepFailed uses { Command } {
-  output = Tool.output(step, Request(args: ["--version"], ..request))
-  "#{output.stdout |> Bytes.decode_utf8}"
 }
 
 # ---- The plan ----
@@ -300,10 +435,11 @@ fn file_node(
   details: List[String],
 ) -> Node {
   (mark, word) = change match {
-    New       -> (Create, "new")
-    Changed   -> (Replace, "changed")
-    Unchanged -> (Keep, "unchanged")
-    Uncached  -> (Replace, "always made")
+    New                -> (Create, "new")
+    Changed(parts: []) -> (Replace, "changed")
+    Changed(parts:)    -> (Replace, "changed: #{parts.join(", ")}")
+    Unchanged          -> (Keep, "unchanged")
+    Uncached           -> (Replace, "always made")
   }
   about = if about == "" { word } else { "#{word}, #{about}" }
   Node(id: Some(out), from:, mark:, name: file_name(out), step:, about:, details:)

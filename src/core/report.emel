@@ -4,7 +4,7 @@ import Std.Bytes.{Bytes}
 import Std.Command.{Exited, Output, Signaled}
 import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 
-import Core.Kinds.{Artifact}
+import Core.Artifacts.{Artifact}
 import Core.Progress.{Progress}
 import Core.Runner.{Runner}
 import Core.Workspace.{Workspace}

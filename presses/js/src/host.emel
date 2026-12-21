@@ -3,7 +3,7 @@
 import Std.Command
 import Std.Command.{Output}
 
-import Cidery.Core.Kinds.{JsModule}
+import Cidery.Core.Artifacts.{JsModule}
 import Cidery.Core.Progress.{file_name}
 import Cidery.Core.Runner.{Runner}
 import Cidery.Core.Workspace.{StepFailed, Workspace}

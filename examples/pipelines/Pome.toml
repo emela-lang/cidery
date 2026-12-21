@@ -6,11 +6,11 @@ targets = ["js", "native"]
 
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
-"github.com/emela-lang/cidery/plugins/js" = "v0.1.0"
+"github.com/emela-lang/cidery/presses/js" = "v0.1.0"
 
 [replace]
 "github.com/emela-lang/cidery" = { path = "../.." }
-"github.com/emela-lang/cidery/plugins/js" = { path = "../../plugins/js" }
+"github.com/emela-lang/cidery/presses/js" = { path = "../../presses/js" }
 
 [external]
 allow = ["github.com/emela-lang/cidery"]

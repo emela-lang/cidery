@@ -1,10 +1,11 @@
-# What every pipeline on this machine needs. The tools come from plugins:
+# What every pipeline on this machine needs. The tools come from presses:
 #
 #     with Local, Emela, Rolldown { ... }
 
 import Std.Process.{Process}
 import Std.Queue.{Queue}
 
+import Core.Machine.{SystemMachine}
 import Core.Plan.{Node}
 import Core.Progress.{Job, ProgressToStderr}
 import Core.Runner.{RunOrPlan}
@@ -14,6 +15,7 @@ import Core.Workspace.{LocalWorkspace}
 ## Runs the pipeline here, or plans it, and keeps what the steps make in `.cidery`.
 pub layer Local {
   Process
+  SystemMachine
   SystemTerminal
   StdoutInk
   RunOrPlan

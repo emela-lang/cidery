@@ -5,14 +5,18 @@ import Std.Command
 import Std.Dynamic.{Encode}
 import Std.FileSystem.{FileSystem}
 import Std.Json
+import Std.Path
 
 import Cidery.Core.Generated.{Generated}
-import Cidery.Core.Kinds.{Artifact}
+import Cidery.Core.Artifacts.{Artifact}
+import Cidery.Core.Options.{NO_OPTIONS, Options, Reading}
+import Cidery.Core.Progress.{file_name}
 import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Workspace
 import Cidery.Core.Workspace.{File, StepFailed, Workspace, files_under}
 
 ## `buf` from PATH.
-pub layer Buf { BufCli(program: "buf", args: []) }
+pub layer Buf { BufCli(program: "buf", args: [], reads: []) }
 
 ## A directory with `.proto` files. Only `proto_module` makes one.
 pub opaque type ProtoModule(file: File)
@@ -63,29 +67,66 @@ pub effect Protoc {
 
 ## Runs `buf generate`. `program` is its name on PATH or its path, and `args` are added at the end of
 ## the command line. A `buf.yaml` in the directory of the files is read, and a `buf.gen.yaml` is not.
-pub handler BufCli(program: String, args: List[String]): Protoc {
-  init(program: String, args: List[String]) { Self(program:, args:) }
+##
+## With a `buf.yaml` in a directory above, which may name other directories with `.proto` files, `buf`
+## always runs, until `reads` has all of them (Cidery.Core.Options).
+pub handler BufCli(program: String, args: List[String], reads: List[Reading]): Protoc {
+  init(program: String, args: List[String], reads: List[Reading]) {
+    Self(program:, args:, reads:)
+  }
 
   suspend fn generate(protos, plugin, options, resume) {
     ws <- Workspace
     runner <- Runner
     path = ws.locate(protos)
-    out = ws.output("buf", [self.program, path, plugin, ..List.append(options, self.args)])
-    template = Template(
-      version: "v2",
-      clean: True,
-      plugins: [Plugin(local: plugin, out:, opt: options)],
-    )
+    dir = ws.output("buf", [self.program, path, plugin, ..List.append(options, self.args)])
+    out = Path.join(dir, file_name(plugin))
+    template = Template(version: "v2", plugins: [Plugin(local: plugin, out:, opt: options)])
     args = ["generate", path, "--template", Json.encode(template), ..self.args]
-    runner.build("buf", Command.new(self.program, args), protos)
-    names = files_under(out)
-    count = names.length()
-    what = if count == 1 { "1 file" } else { "#{count} files" }
-    runner.did("buf", protos, what, Some(ws.file(out)), plugin)
-    resume(Generated(dir: ws.file(out), names:))
+    made = runner.make_directory(
+      "buf",
+      Command.new(self.program, args),
+      [Workspace.directory("buf", path)],
+      Options(
+        args: List.append(options, self.args),
+        reads: self.reads,
+        defaults: above(path).flat_map(|dir| ["#{dir}/buf.yaml", "#{dir}/buf.work.yaml"]),
+        starts: [plugin],
+      ),
+      out,
+    )
+    resume(Generated(dir: made, names: files_under(out)))
   }
 }
 
-type Template(version: String, clean: Bool, plugins: List[Plugin]) derive Encode
+## The directories above `path`, in which buf looks for a `buf.yaml`: those in `path`, and for a
+## relative one those above the working directory. `""` is the root.
+fn above(path: String) -> List[String] {
+  if path.starts_with("/") { parents(path) } else { parents(path).append(ups("..", 64)) }
+}
+
+fn parents(path: String) -> List[String] {
+  path.split("/").reverse().drop(1).reverse() match {
+    [] -> []
+    parts -> {
+      parent = parts.join("/")
+      [parent, ..parents(parent)]
+    }
+  }
+}
+
+## `dir` and the ones above it, `count` in all. Those above the root are the root.
+fn ups(dir: String, count: Int) -> List[String] {
+  if count == 0 { [] } else { [dir, ..ups("#{dir}/..", count - 1)] }
+}
+
+@test
+fn the_directories_above_are_found() {
+  assert parents("./a/proto") == ["./a", "."]
+  assert parents("/a/proto") == ["/a", ""]
+  assert ups("..", 2) == ["..", "../.."]
+}
+
+type Template(version: String, plugins: List[Plugin]) derive Encode
 
 type Plugin(local: String, out: String, opt: List[String]) derive Encode
