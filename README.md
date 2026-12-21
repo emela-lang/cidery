@@ -59,7 +59,7 @@ tools come from presses. These come with Cidery, as modules:
 
 | Module | `with` | Steps | Needs on PATH |
 |---|---|---|---|
-| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests`, `show_all_tests` of `Cidery.Emela.TestReport` | `emela` |
+| `Cidery.Emela` | `Emela` | `emela_project`, `emela_check`, `emela_format_check`, `emela_format`, `emela_js`, `emela_c`, `emela_wasm`, and `emela_js_tests`, `emela_c_tests`, `emela_wasm_tests` with `read_tests`, `show_tests`, `show_all_tests`, `require_passed` of `Cidery.Emela.TestReport` | `emela` |
 | `Cidery.CCompile` | `Cc` | `cc` | `cc` |
 | `Cidery.WasmHost` | `Wasmtime` | `run_wasm` | `wasmtime` |
 
@@ -304,6 +304,53 @@ Branches that do not need each other can run at the same time, with `Std.Task`:
 (js, exe) = Task.both(|| app |> emela_js |> bundle, || app |> emela_c |> cc)
 ```
 
+## Checks in CI
+
+A pipeline ends at the first step that fails. Inside `checks` of `Cidery.Core.Checks`, what is in a
+`check` does not stop the others, and the exit code tells at the end whether all passed:
+
+```emela
+with Local, Emela, Cc, Node {
+  checks(|| {
+    app = emela_project("app")
+    format = check("format", || emela_format_check(app))
+    tests = check("tests", || {
+      tests = emela_js_tests(app)
+      tests.program |> run_js([]) |> read_tests(tests.plan) |> require_passed
+    })
+    program = check("program", || app |> emela_c |> cc)
+    _ = check("install", || {
+      _ = passed(format)
+      _ = passed(tests)
+      passed(program) |> install_as("dist/app")
+    })
+  })
+}
+```
+
+After what went wrong in full, there is a line for each:
+
+```
+ok       format
+FAILED   tests
+ok       program
+skipped  install  needs tests
+
+checks: FAILED. 2 passed; 1 failed; 1 skipped
+```
+
+- A `check` counts by being called, so there is no list of them to forget one in. Without any, `checks`
+  fails
+- `passed` gives what another check gave, and the `check` around it is skipped there if that one did not
+  pass. Nothing else opens a `Check`, so a step cannot take the result of a check that failed
+- Start a check with its `passed`, because what is done before them stays done. Nothing tells you when you
+  leave one out whose value is not used, such as `passed(tests)`
+- A `check` passes if its work does not fail. A program that exits with another code than 0, and tests
+  that did not pass, are values: end with `require_success` of `Cidery.Core.Report`, or with
+  `require_passed`. `show` and `show_tests` give an exit code, which a `check` does not look at
+- With `Task.both`, checks run at the same time
+- A plan runs only the compilers, so it prints the checks that fail already, and fails with them
+
 ## Generated code
 
 Code that a tool writes is a pipeline of its own, which ends with `write_to` of `Cidery.Core.Generated`:
@@ -439,11 +486,11 @@ Cidery builds and tests itself. `build/` has its pipelines:
 
 ```sh
 cidery cli      # makes dist/cidery
-cidery test     # the tests of Cidery, its presses and its command, on JS and native
-cidery check    # errors and formatting in every Pome here
+cidery ci       # errors, formatting and tests of every Pome here, on JS and native
+cidery plan ci  # the same without running the tests
 ```
 
-Without a `cidery` yet, `emela run build/src/test.emel` does the same.
+Without a `cidery` yet, `emela run build/src/ci.emel` does the same.
 
 ## Known limits
 

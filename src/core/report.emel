@@ -7,7 +7,7 @@ import Std.Process.{EXIT_SUCCESS, ExitCode, Process, Stderr, Stdout}
 import Core.Artifacts.{Artifact}
 import Core.Progress.{Progress}
 import Core.Runner.{Runner}
-import Core.Workspace.{Workspace}
+import Core.Workspace.{StepFailed, Workspace}
 
 ## Prints the path of `artifact`.
 pub fn show_path[A: Artifact](artifact: A) -> ExitCode uses { Runner, Workspace } {
@@ -33,6 +33,18 @@ pub fn show(output: Output) -> ExitCode uses { Progress, Runner, Stderr } {
     out.print(text(output.stdout))
     Process.exit_code(exit_code(output))
   })
+}
+
+## Fails if a program did not end with exit code 0, with what it wrote. For a `check` of Core.Checks.
+pub fn require_success(output: Output) -> Output fails StepFailed {
+  if exit_code(output) != 0 {
+    wrote = "#{text(output.stdout)}#{text(output.stderr)}"
+    fail StepFailed(
+      step: "program",
+      message: "ended with exit code #{exit_code(output)}\n\n#{wrote}",
+    )
+  }
+  output
 }
 
 ## The exit code that a shell gives for how the program ended.
