@@ -332,7 +332,7 @@ What a step gives is a value, so a pipeline branches by using one twice:
 
 ```emela
 app = emela_project("app")
-_ = app |> emela_js |> bundle |> show_path
+app |> emela_js |> bundle |> show_path
 app |> emela_c |> cc |> show_path
 ```
 
@@ -357,9 +357,9 @@ with Local, Emela, Cc, Node {
       tests.program |> run_js([]) |> read_tests(tests.plan) |> require_passed
     })
     program = check("program", || app |> emela_c |> cc)
-    _ = check("install", || {
-      _ = passed(format)
-      _ = passed(tests)
+    check("install", || {
+      passed(format)
+      passed(tests)
       passed(program) |> install_as("dist/app")
     })
   })

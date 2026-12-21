@@ -12,7 +12,7 @@ fn main() {
   with Local, Emela, Cc, BunBuild {
     app = emela_project("app")
     (js, exe) = Task.both(|| app |> emela_js |> bundle, || app |> emela_c |> cc)
-    _ = show_path(js)
+    show_path(js)
     show_path(exe)
   }
 }

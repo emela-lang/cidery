@@ -35,7 +35,7 @@ fn main() {
   with Local, Emela, Cc, Node {
     checks(|| {
       POMES.each(|(path, targets)| {
-        _ = check("#{path}: format", || emela_project(path) |> emela_format_check)
+        check("#{path}: format", || emela_project(path) |> emela_format_check)
         pome = check("#{path}: errors", || {
           pome = emela_project(path)
           emela_check(pome)
