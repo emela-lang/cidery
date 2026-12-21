@@ -170,21 +170,8 @@ It is for a tool that makes one file. `tar` above is a step as any other: in a P
 
 ## Start
 
-Cidery is an experiment, and no release of Emela can build it yet. It needs an `emela` from the
-branch `experimental/compiler-api` of the repository of Emela, as `emela` on your PATH:
-
-```sh
-cargo build --release -p emela-cli    # makes target/release/emela
-```
-
-To see it work, with `rolldown` on your PATH as well:
-
-```sh
-cd examples/pipelines
-emela pome install
-emela run src/bundle.emel
-emela run src/test_native.emel
-```
+Cidery is an experiment, and has no release yet: until then, start with
+[Before the first release](#before-the-first-release).
 
 To build a program of your own, put the pipelines in a project next to it, such as `build/`:
 
@@ -197,8 +184,8 @@ my-app/
     src/bundle.emel
 ```
 
-Until there is a release, `[replace]` in `build/Pome.toml` points to a clone of this repository.
-`[external]` allows Cidery to ask whether the output is a terminal:
+`build/Pome.toml` names Cidery and the presses that the pipelines use. `[external]` allows Cidery to
+call the C and JS that it has of its own, such as to ask whether the output is a terminal:
 
 ```toml
 [pome]
@@ -209,10 +196,6 @@ emela = "0.29.2"
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
 "github.com/emela-lang/cidery/presses/js" = "v0.1.0"
-
-[replace]
-"github.com/emela-lang/cidery" = { path = "../../cidery" }
-"github.com/emela-lang/cidery/presses/js" = { path = "../../cidery/presses/js" }
 
 [external]
 allow = ["github.com/emela-lang/cidery"]
@@ -228,6 +211,34 @@ emela run build/src/bundle.emel -- plan    # shows what it would do
 ```
 
 The output goes to `.cidery`, which belongs in `.gitignore`. Pipelines run on JS and native.
+
+`examples/pipelines` has more of them. With `rolldown` on your PATH, in a clone of this repository:
+
+```sh
+cd examples/pipelines
+emela pome install
+emela run src/bundle.emel
+emela run src/test_native.emel
+```
+
+### Before the first release
+
+No release of Emela can build Cidery yet. It needs `Std.Command`, which is
+[a proposal](https://github.com/emela-lang/spec/pull/39), and the command `emela compiler`. Both are in
+the branch `experimental/compiler-api` of Emela. Build it, and put `target/release/emela` on your PATH:
+
+```sh
+cargo build --release -p emela-cli
+```
+
+`build/Pome.toml` then also needs a `[replace]` that points to a clone of this repository, here one next
+to `my-app`:
+
+```toml
+[replace]
+"github.com/emela-lang/cidery" = { path = "../../cidery" }
+"github.com/emela-lang/cidery/presses/js" = { path = "../../cidery/presses/js" }
+```
 
 ## The command `cidery`
 
@@ -551,3 +562,7 @@ Without a `cidery` yet, `emela run build/src/ci.emel` does the same.
   files.
 - `show` prints when the program has ended. The program has no standard input, and an HTTP service,
   which does not end, shows nothing.
+
+## License
+
+MIT

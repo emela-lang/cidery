@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emela-lang/setup-emela@v1
+        with:
+          version: 0.29.2
+      - run: git ls-files -z '*.emel' | xargs -0 emela fmt --check
+
+  # Errors, formatting and tests of every Pome, by the pipeline of Cidery itself.
+  # It needs a release of Emela with `Std.Command` and `emela compiler`, and there is none yet. The job
+  # is skipped until the variable EMELA_VERSION of the repository names one.
+  check:
+    if: vars.EMELA_VERSION != ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emela-lang/setup-emela@v1
+        with:
+          version: ${{ vars.EMELA_VERSION }}
+      # The tests on js run on Node, and those on native are compiled with the `cc` of the runner.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: emela run build/src/ci.emel
