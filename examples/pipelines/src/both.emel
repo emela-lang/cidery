@@ -8,7 +8,7 @@ import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{bun_build}
 
 fn main() {
-  with Local {
+  with Local() {
     app = emela_project("app")
     (js, exe) = Task.both(|| app |> emela_js |> bun_build, || app |> emela_native)
     show_path(js)

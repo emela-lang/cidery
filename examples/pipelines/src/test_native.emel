@@ -5,7 +5,7 @@ import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{show}
 
 fn main() {
-  with Local {
+  with Local() {
     emela_project("app") |> emela_test(Native) |> show
   }
 }

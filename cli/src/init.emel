@@ -48,7 +48,7 @@ pub fn files(home: Option[String]) -> List[(String, String)] {
     import CideryJs.Bundler.{rolldown}
 
     fn main() {
-      with Local { emela_project(".") |> emela_js |> rolldown |> show_path }
+      with Local() { emela_project(".") |> emela_js |> rolldown |> show_path }
     }
 
     """
@@ -61,7 +61,7 @@ pub fn files(home: Option[String]) -> List[(String, String)] {
     import Cidery.Core.Report.{show}
 
     fn main() {
-      with Local { emela_project(".") |> emela_native |> exec([]) |> show }
+      with Local() { emela_project(".") |> emela_native |> exec([]) |> show }
     }
 
     """

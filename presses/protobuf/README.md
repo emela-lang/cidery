@@ -9,7 +9,7 @@ import Cidery.Core.Local.{Local}
 import CideryProtobuf.{buf_emela, proto_module}
 
 fn main() {
-  with Local {
+  with Local() {
     proto_module("proto") |> buf_emela("Pb") |> emela_format |> write_to("app/src/pb")
   }
 }

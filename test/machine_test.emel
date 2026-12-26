@@ -27,7 +27,7 @@ fn letters(count: Int) -> String {
 
 @test
 fn a_file_is_known_by_its_contents() {
-  with Process, SystemMachine {
+  with Process(), SystemMachine {
     machine <- Machine
     file = |name: String, text: String| {
       path = "target/machine/#{name}"
@@ -55,7 +55,7 @@ fn a_file_is_known_by_its_contents() {
 
 @test
 fn a_program_is_found_as_the_shell_finds_it() {
-  with Process, SystemMachine {
+  with Process(), SystemMachine {
     machine <- Machine
     write("target/machine/text", "")
     sh = machine.find("sh", ".", "/none:/bin")
@@ -72,7 +72,7 @@ fn a_program_is_found_as_the_shell_finds_it() {
 
 @test
 fn a_stamp_is_another_one_after_a_write() {
-  with Process, SystemMachine {
+  with Process(), SystemMachine {
     machine <- Machine
     path = "target/machine/stamp"
     write(path, "1")

@@ -287,8 +287,8 @@ fn log(
             LocalWorkspace(root: "o"),
             Queue[Node](capacity: 10),
             Queue[Board](capacity: 1),
-            ProgressToStderr,
-            RunOrPlan,
+            ProgressToStderr(),
+            RunOrPlan(),
             OutputsOnDisk,
           ) { _ = checks(body) }
         })

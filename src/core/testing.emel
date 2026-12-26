@@ -51,7 +51,7 @@ pub fn observe(
             Installed(build: "1"),
             LocalWorkspace(root: "out"),
             Queue[Node](capacity: 100),
-            RunOrPlan,
+            RunOrPlan(),
             MadeByNobody,
           ) { body() }
         }

@@ -12,7 +12,7 @@ import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{rolldown}
 
 fn main() {
-  with Local { emela_project("app") |> emela_js |> rolldown |> show_path }
+  with Local() { emela_project("app") |> emela_js |> rolldown |> show_path }
 }
 ```
 
@@ -23,7 +23,7 @@ Compilers of different languages work together. With
 MoonBit, and makes one file of both:
 
 ```emela
-with Local, MoonBit {
+with Local(), MoonBit {
   greet = moonbit_module("greet") |> moonbit_js
   emela_project("app") |> emela_js |> with_module("greet", greet) |> rolldown |> node([]) |> show
 }
@@ -103,7 +103,7 @@ How they fit together:
 ```
 Your pipeline
 ┌──────────────────────────────────────────────────────────────────┐
-│ with Local {                                   how to run it     │
+│ with Local() {                                 how to run it     │
 │   emela_project("app") |> emela_js |> rolldown chains the steps  │
 │ }                                                                │
 └────────────────────────────────┬─────────────────────────────────┘
@@ -148,7 +148,7 @@ fn tar(files: Sources) -> Archive fails StepFailed uses { Runner, Workspace } {
 }
 
 fn main() {
-  with Local { sources("app/src") |> tar |> show_path }
+  with Local() { sources("app/src") |> tar |> show_path }
 }
 ```
 
@@ -338,7 +338,7 @@ are drawn again in place, and go away when the step ends (Ctrl-C leaves the last
 A file, a pipe and a terminal with `TERM=dumb` get only the lines that stay.
 
 Both outputs have colors on a terminal, and none in a file or a pipe. `NO_COLOR=1` turns them off, and
-`FORCE_COLOR=1` on. `with Local, Silent { ... }` takes the lines on standard error away.
+`FORCE_COLOR=1` on. `with Local(), Silent { ... }` takes the lines on standard error away.
 
 Inside [`checks`](#checks-in-ci) the lines are of the checks, and not of the steps in them.
 
@@ -364,7 +364,7 @@ A pipeline ends at the first step that fails. Inside `checks` of `Cidery.Core.Ch
 `check` does not stop the others, and the exit code tells at the end whether all passed:
 
 ```emela
-with Local {
+with Local() {
   checks(|| {
     app = emela_project("app")
     format = check("format", || emela_format_check(app))
@@ -432,7 +432,7 @@ group("presses/js", || {
 Code that a tool writes is a pipeline of its own, which ends with `write_to` of `Cidery.Core.Generated`:
 
 ```emela
-with Local {
+with Local() {
   proto_module("proto") |> buf_emela("Pb") |> emela_format |> write_to("app/src/pb")
 }
 ```

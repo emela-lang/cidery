@@ -21,12 +21,12 @@ fn others(dir: String, allowed: List[String]) -> List[String] uses { FileSystem 
 
 @test
 fn core_imports_no_press() {
-  with Process { assert others("src/core", ["Std.", "Blush", "Core."]) == [] }
+  with Process() { assert others("src/core", ["Std.", "Blush", "Core."]) == [] }
 }
 
 @test
 fn the_presses_in_other_pomes_need_only_core() {
-  with Process {
+  with Process() {
     ["presses/cloudflare/src", "presses/js/src", "presses/protobuf/src", "presses/vite/src"].each(
       |dir| {
         cidery = others(dir, []).filter(|line| line.contains("import Cidery."))
@@ -39,7 +39,7 @@ fn the_presses_in_other_pomes_need_only_core() {
 
 @test
 fn no_other_press_imports_emela() {
-  with Process {
+  with Process() {
     importing = others("src", []).filter(|line| {
       !line.starts_with("emela.emel: ")
         && (line.ends_with("import Emela") || line.contains("import Emela."))

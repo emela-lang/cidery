@@ -6,7 +6,7 @@ import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{show_path}
 
 fn main() {
-  with Local {
+  with Local() {
     emela_project("cli") |> emela_native |> install_as("dist/cidery") |> show_path
   }
 }

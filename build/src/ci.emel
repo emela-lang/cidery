@@ -20,7 +20,7 @@ const POMES: List[(String, List[Target])] = [
 ]
 
 fn main() {
-  with Local {
+  with Local() {
     checks(|| {
       POMES.each(|(path, targets)| {
         group(path, || {

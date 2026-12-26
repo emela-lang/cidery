@@ -204,7 +204,7 @@ fn shown[A, E, R](job: Job, work: fn() -> A fails E uses { R }) -> A
   uses { Async, Clock, Progress, R } {
   progress <- Progress
   if progress.live() {
-    with Shown(job:), tasks = Task.Group {
+    with Shown(job:), tasks = Task.Group() {
       _ = tasks.start(spin)
       work()
     }
