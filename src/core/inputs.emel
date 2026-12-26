@@ -1,0 +1,72 @@
+# What a compiler tells that it has read, for `Runner.answer`: it need not run again while all of this is
+# the same.
+
+import Std.FileSystem.{FileSystem}
+import Std.Path
+
+import Core.Machine.{Machine}
+import Core.Workspace
+
+## The files whose contents or existence matter, and the directories whose existence and names of
+## entries do. One that was looked for and is not there is among them.
+pub type Inputs(files: List[String], dirs: List[String]) derive Eq, Show
+
+## Another text when something in `inputs` has changed. None if there is something that cannot be read.
+pub fn digest(inputs: Inputs) -> Option[String] uses { FileSystem, Machine } {
+  files = inputs.files.filter_map(|path| in_file(path).map(|known| ["file", path, known]))
+  dirs = inputs.dirs.filter_map(|path| in_dir(path).map(|known| ["dir", path, known]))
+  if files.length() == inputs.files.length() && dirs.length() == inputs.dirs.length() {
+    files.append(dirs) |> List.flatten |> Workspace.digest |> Some
+  } else {
+    None
+  }
+}
+
+## Whether something in `inputs` was written after the file `mark` was, or at the same time. What a
+## program read before that is then not known any more.
+pub fn written_since(inputs: Inputs, mark: String) -> Bool uses { FileSystem, Machine } {
+  fs <- FileSystem
+  machine <- Machine
+  inputs.files.append(inputs.dirs).any(|path| {
+    # What is not there may have been removed, which is a change of the directory.
+    place = if fs.exists(path) { path } else { parent(path) }
+    fs.exists(place) && machine.written_since(place, mark)
+  })
+}
+
+fn in_file(path: String) -> Option[String] uses { FileSystem, Machine } {
+  fs <- FileSystem
+  if !fs.exists(path) {
+    Some("none")
+  } else if fs.is_directory(path) {
+    Some("a directory")
+  } else {
+    Workspace.contents(path)
+  }
+}
+
+fn in_dir(path: String) -> Option[String] uses { FileSystem } {
+  fs <- FileSystem
+  if !fs.exists(path) {
+    Some("none")
+  } else if !fs.is_directory(path) {
+    Some("a file")
+  } else {
+    names = (|| Some(fs.list_directory(path)))() escape { _ -> None }
+    names.map(|names| {
+      # Whether an entry is a directory is part of what a compiler sees in the list.
+      Workspace.digest(
+        names.sort().map(|name| {
+          if fs.is_directory(Path.join(path, name)) { "#{name}/" } else { name }
+        }),
+      )
+    })
+  }
+}
+
+fn parent(path: String) -> String {
+  path.split("/").reverse().drop(1).reverse().join("/") match {
+    ""  -> if path.starts_with("/") { "/" } else { "." }
+    dir -> dir
+  }
+}

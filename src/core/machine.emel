@@ -2,6 +2,8 @@
 # follow links, so this is a module with external functions, as Terminal is.
 
 pub effect Machine {
+  ## The absolute path of the working directory, with the links to it followed.
+  fn directory() -> String
   ## The operating system and the processor, as `uname -sm` writes them: `Darwin arm64`.
   fn platform() -> String
   ## The file that starts as `program` in the directory `dir`, with the links to it followed. `path`
@@ -10,6 +12,9 @@ pub effect Machine {
   ## Another text when the file at `path` has been written, and `""` if it cannot be looked at. The
   ## same contents have another one on another machine.
   fn stamp(path: String) -> String
+  ## Whether the file or the directory at `path` was written, or put there, after `mark` was or at the
+  ## same time. True if one of them cannot be looked at.
+  fn written_since(path: String, mark: String) -> Bool
   ## The SHA-256 of the file at `path`, in hex. None if it cannot be read.
   fn sha256(path: String) -> Option[String]
 }
@@ -17,6 +22,10 @@ pub effect Machine {
 @external(js, "./machine.mjs", "platform")
 @external(c, "./machine.c", "cidery_platform")
 fn host_platform() -> String uses { ProcessHost }
+
+@external(js, "./machine.mjs", "directory")
+@external(c, "./machine.c", "cidery_directory")
+fn host_directory() -> String uses { ProcessHost }
 
 @external(js, "./machine.mjs", "find")
 @external(c, "./machine.c", "cidery_find")
@@ -33,9 +42,21 @@ fn host_sha256(path: String) -> String uses { ProcessHost }
 pub handler SystemMachine: Machine {
   fn platform() { host_platform() }
 
+  fn directory() { host_directory() }
+
   fn find(program, dir, path) { present(host_find(program, dir, path)) }
 
   fn stamp(path) { host_stamp(path) }
+
+  fn written_since(path, mark) {
+    (changed(host_stamp(path)), changed(host_stamp(mark))) match {
+      (Some(path), Some(mark)) -> {
+        # Numbers without a sign, as texts.
+        (path.length(), path) >= (mark.length(), mark)
+      }
+      _ -> True
+    }
+  }
 
   fn sha256(path) { present(host_sha256(path)) }
 }
@@ -43,4 +64,10 @@ pub handler SystemMachine: Machine {
 ## The host gives `""` for nothing, since an Option does not cross to it.
 fn present(text: String) -> Option[String] {
   if text == "" { None } else { Some(text) }
+}
+
+## When the inode was changed, of a stamp: the size, the time of the contents and this one. A file that
+## is moved to its place keeps the time of its contents, and not this one.
+fn changed(stamp: String) -> Option[String] {
+  stamp.split(" ").get(2)
 }

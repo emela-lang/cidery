@@ -335,7 +335,7 @@ fn many_at_once() {
 
 # ---- Interruption ----
 #
-# Emela 0.29.2 does not wait for the release of a handler when a task is interrupted
+# Emela before 0.29.3 did not wait for the release of a handler when a task was interrupted
 # (https://github.com/emela-lang/emela/pull/1158). The program is stopped, but the pipeline may go on
 # before that, so these tests wait for the end by themselves.
 
@@ -365,7 +365,7 @@ fn interrupt(root: String, script: String, ready: String) -> Int64
   uses { Async, Command, Clock } {
   cmd <- Command
   clock <- Clock
-  before = with tasks = Task.Group {
+  before = with tasks = Task.Group() {
     tasks.start(|| cmd.run(sh(script).in_dir(root)))
     cmd.run(sh("while ! [ -e #{ready} ]; do sleep 0.01; done").in_dir(root))
     clock.now().to_unix_milliseconds()
@@ -454,7 +454,7 @@ fn interruption_through_another_handler() {
   with SystemCommand, SystemClock, ShellStep(root:) {
     cmd <- Command
     step <- Step
-    with tasks = Task.Group {
+    with tasks = Task.Group() {
       tasks.start(|| step.step())
       cmd.run(sh("while ! [ -e step ]; do sleep 0.01; done").in_dir(root))
     }
@@ -475,7 +475,7 @@ fn timeout() {
 
 @test
 fn local_provides_it() {
-  with Local {
+  with Local() {
     assert outcome(sh("echo a")) == "Exited(code: 0)|a\n|"
   }
 }

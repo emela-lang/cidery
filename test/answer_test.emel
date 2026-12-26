@@ -1,0 +1,133 @@
+# When a compiler that tells what it has read runs again (Runner.answer).
+
+import Std.Bytes
+import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
+import Std.Process.{StdoutText, TestStdout}
+import Std.Queue.{Queue}
+import Std.State
+import Std.State.{State}
+
+import Blush.{Plain}
+import Core.Command
+import Core.Command.{Command, Exited, Output}
+import Core.Inputs.{Inputs}
+import Core.Machine.{Machine}
+import Core.Options.{NO_OPTIONS, Options, Variable}
+import Core.Plan.{Node}
+import Core.Progress.{Silent}
+import Core.Runner.{OutputsOnDisk, RunOrPlan, Runner}
+import Core.Testing.{Arguments, Stopped, Variables}
+import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
+
+## A compiler that answers with the text of `/in`, and counts how often it does.
+handler Compiler(code: Int, stderr: String): Command {
+  init(code: Int, stderr: String) { Self(code:, stderr:) }
+
+  suspend fn run(request, resume) {
+    if request.args == ["--version"] {
+      resume(Output(status: Exited(code: 0), stdout: Bytes.empty(), stderr: Bytes.empty()))
+    } else {
+      fs <- FileSystem
+      count <- State[Int]
+      count.update(|n| n + 1)
+      text = fs.read_text("/in") escape { _ -> "" }
+      resume(
+        Output(
+          status: Exited(code: self.code),
+          stdout: Bytes.encode_utf8("#{text}\n\nend"),
+          stderr: Bytes.encode_utf8(self.stderr),
+        ),
+      )
+    }
+  }
+}
+
+## The machine where a pipeline runs in `directory`, and where the files change while the compiler runs if
+## it is `busy`.
+handler Place(directory: String, busy: Bool): Machine {
+  init(directory: String, busy: Bool) { Self(directory:, busy:) }
+
+  fn platform() { "Test cpu" }
+
+  fn directory() { self.directory }
+
+  fn find(program, _dir, _path) { Some("/bin/#{program}") }
+
+  fn stamp(_path) { "1" }
+
+  fn written_since(_path, _mark) { self.busy }
+
+  fn sha256(path) { Some(path) }
+}
+
+## How a compiler is asked.
+type Asked(directory: String, busy: Bool, env: String, code: Int, stderr: String)
+
+const ASKED: Asked = Asked(directory: "/a", busy: False, env: "", code: 0, stderr: "")
+
+## What it answered, as the exit code and the text.
+fn ask(asked: Asked) -> String uses { Async, FileSystem, State[Int], State[StdoutText] } {
+  with (
+    TestStdout,
+    Arguments(list: []),
+    Plain,
+    Stopped,
+    Silent,
+    Compiler(code: asked.code, stderr: asked.stderr),
+    Place(directory: asked.directory, busy: asked.busy),
+    Variables(list: [("X", asked.env)]),
+    LocalWorkspace(root: "o"),
+    Queue[Node](capacity: 10),
+    RunOrPlan(),
+    OutputsOnDisk,
+  ) {
+    ws <- Workspace
+    runner <- Runner
+    options = Options(reads: [Variable("X")], ..NO_OPTIONS)
+    known = |_output: Output| Some((Inputs(files: ["/in"], dirs: []), []))
+    (|| {
+      output = runner.answer("c", Command.new("c", ["x"]), ws.file("p"), options, known)
+      "#{output.status} #{Bytes.decode_utf8(output.stdout).or("")}"
+    })() escape { StepFailed(message:, ..) -> message }
+  }
+}
+
+## How often the compiler runs when it is asked as `first` and then as `second`. Both get the same answer.
+fn runs(first: Asked, second: Asked) -> Int {
+  ((_, count), _) = State.run(TestFiles(files: [("/in", "text")], directories: [".", "/"]), || {
+    State.run(0, || {
+      State.run(StdoutText(text: ""), || {
+        with TestFileSystem {
+          before = ask(first)
+          assert before.ends_with("text\n\nend") && ask(second) == before
+        }
+      })
+    })
+  })
+  count
+}
+
+@test
+fn an_answer_is_kept_as_it_was() {
+  assert runs(ASKED, ASKED) == 1
+  # Errors of a program are an answer as well.
+  failed = Asked(code: 1, ..ASKED)
+  assert runs(failed, failed) == 1
+}
+
+@test
+fn an_answer_is_of_one_directory_and_of_its_variables() {
+  assert runs(ASKED, Asked(directory: "/b", ..ASKED)) == 2
+  assert runs(ASKED, Asked(env: "1", ..ASKED)) == 2
+}
+
+@test
+fn an_answer_is_not_kept_when_a_file_changed_meanwhile() {
+  assert runs(Asked(busy: True, ..ASKED), ASKED) == 2
+}
+
+@test
+fn an_answer_with_a_message_is_not_kept() {
+  crashed = Asked(stderr: "x", ..ASKED)
+  assert runs(crashed, crashed) == 2
+}

@@ -1,6 +1,6 @@
 # What every pipeline on this machine needs:
 #
-#     with Local { ... }
+#     with Local() { ... }
 
 import Std.Process.{Process}
 import Std.Queue.{Queue}
@@ -15,15 +15,15 @@ import Core.Workspace.{LocalWorkspace}
 
 ## Runs the pipeline here, or plans it, and keeps what the steps make in `.cidery`.
 pub layer Local {
-  Process
+  Process()
   SystemCommand
   SystemMachine
   SystemTerminal
-  StdoutInk
-  RunOrPlan
+  StdoutInk()
+  RunOrPlan()
   OutputsOnDisk
   Queue[Node](capacity: 10000)
   LocalWorkspace(root: ".cidery")
   Queue[Board](capacity: 1)
-  ProgressToStderr
+  ProgressToStderr()
 }

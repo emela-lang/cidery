@@ -51,7 +51,7 @@ pub fn observe(
             Installed(build: "1"),
             LocalWorkspace(root: "out"),
             Queue[Node](capacity: 100),
-            RunOrPlan,
+            RunOrPlan(),
             MadeByNobody,
           ) { body() }
         }
@@ -92,9 +92,13 @@ pub handler Installed(build: String): Machine {
 
   fn platform() { "Test cpu" }
 
+  fn directory() { "/work" }
+
   fn find(program, _dir, _path) { Some("/bin/#{program}") }
 
   fn stamp(_path) { self.build }
+
+  fn written_since(_path, _mark) { False }
 
   fn sha256(path) { Some("#{path} #{self.build}") }
 }

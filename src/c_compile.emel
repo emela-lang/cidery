@@ -72,12 +72,12 @@ pub fn cc_with(unit: CUnit, options: CcOptions) -> Executable
   }
   # The unit under the name of its first source, which is what the compiler of Emela has made.
   main = ws.made(Path.join(dir, unit.sources.head().or(".")), id)
-  known = Options(args:, reads: VARIABLES.append(reads), ..NO_OPTIONS)
+  known = Options(args:, reads: VARIABLES.append(reads), must_write: True, ..NO_OPTIONS)
   Executable(file: runner.make("cc", request, [main], known, Path.join(dir, unit.executable)))
 }
 
-## The files that `cc` reads to compile `unit`, without the headers of the system. `[]` if it cannot
-## tell, as for a unit with errors.
+## The files that `cc` reads to compile `unit`, with their paths, without the headers of the system. `[]`
+## if it cannot tell, as for a unit with errors. The compiler that wrote the C does not know them all.
 pub fn cc_reads(unit: CUnit) -> List[String] fails StepFailed uses { Runner, Workspace } {
   files_of(CC_OPTIONS.program, CC_OPTIONS.args, unit)
 }
@@ -106,7 +106,7 @@ fn identity(files: List[String]) -> Option[String] uses { FileSystem } {
   fs <- FileSystem
   texts = files.filter_map(|path| (|| Some(fs.read_text(path)))() escape { _ -> None })
   if files != [] && texts.length() == files.length() {
-    Some(Workspace.digest(files.append(texts)))
+    files.append(texts) |> Workspace.digest |> Some
   } else {
     None
   }

@@ -79,7 +79,7 @@ fn make_on(
     Variables(list: env),
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
-    RunOrPlan,
+    RunOrPlan(),
     OutputsOnDisk,
   ) {
     ws <- Workspace
@@ -220,7 +220,7 @@ fn the_end_of_a_planned_pipeline_is_not_run() {
           Variables(list: []),
           LocalWorkspace(root: "o"),
         ) {
-          with Queue[Node](capacity: 10), RunOrPlan, OutputsOnDisk {
+          with Queue[Node](capacity: 10), RunOrPlan(), OutputsOnDisk {
             runner <- Runner
             code = runner.last(|| EXIT_FAILURE)
             assert code != EXIT_FAILURE
@@ -246,7 +246,7 @@ fn make_directory(args: List[String], name: String, id: String) -> ()
     Variables(list: []),
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
-    RunOrPlan,
+    RunOrPlan(),
     OutputsOnDisk,
   ) {
     ws <- Workspace

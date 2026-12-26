@@ -1,6 +1,6 @@
 # 0016. Cidery uses only what a release of Emela has
 
-Accepted · 2026-12-21
+Superseded by [0017](0017-the-compiler-tells-what-it-read.md) · 2026-12-21
 
 ## Decision
 

@@ -6,7 +6,7 @@ import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{esbuild}
 
 fn main() {
-  with Local {
+  with Local() {
     emela_project("app") |> emela_js |> esbuild |> show_path
   }
 }
