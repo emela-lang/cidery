@@ -464,7 +464,7 @@ fn written_id(made: Made) -> Option[String] uses { Machine } {
     machine.sha256(Path.join(dir, name)).map(|sha256| [name, sha256])
   })
   if known != [] && known.length() == written.files.length() {
-    Some(Workspace.digest(List.flatten(known)))
+    known |> List.flatten |> Workspace.digest |> Some
   } else {
     None
   }

@@ -106,7 +106,7 @@ fn identity(files: List[String]) -> Option[String] uses { FileSystem } {
   fs <- FileSystem
   texts = files.filter_map(|path| (|| Some(fs.read_text(path)))() escape { _ -> None })
   if files != [] && texts.length() == files.length() {
-    Some(Workspace.digest(files.append(texts)))
+    files.append(texts) |> Workspace.digest |> Some
   } else {
     None
   }

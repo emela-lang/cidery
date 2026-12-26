@@ -140,7 +140,7 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   release {
     if self.planning {
       out <- Stdout
-      out.print(Plan.render(collected([])))
+      collected([]) |> Plan.render |> out.print
     }
   }
 
@@ -356,7 +356,7 @@ fn work(step: String, request: Request, from: List[String], out: String) -> Stri
       fail StepFailed(step:, message:)
     }
   }
-  time(Instant.since(clock.now(), start))
+  Instant.since(clock.now(), start) |> time
 }
 
 # ---- The answers of compilers ----

@@ -259,7 +259,7 @@ fn seconds(ms: Int64) -> String {
 ## How long it took since `start`: `0.4s`, `1m 12s`.
 pub fn taken(start: Instant) -> String uses { Clock } {
   clock <- Clock
-  ms = Duration.to_milliseconds(Instant.since(clock.now(), start))
+  ms = Instant.since(clock.now(), start) |> Duration.to_milliseconds
   if ms < 60000 { seconds(ms) } else { "#{ms / 60000}m #{ms % 60000 / 1000}s" }
 }
 

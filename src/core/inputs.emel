@@ -16,7 +16,7 @@ pub fn digest(inputs: Inputs) -> Option[String] uses { FileSystem, Machine } {
   files = inputs.files.filter_map(|path| in_file(path).map(|known| ["file", path, known]))
   dirs = inputs.dirs.filter_map(|path| in_dir(path).map(|known| ["dir", path, known]))
   if files.length() == inputs.files.length() && dirs.length() == inputs.dirs.length() {
-    Some(Workspace.digest(List.flatten(files.append(dirs))))
+    files.append(dirs) |> List.flatten |> Workspace.digest |> Some
   } else {
     None
   }
