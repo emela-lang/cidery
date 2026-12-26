@@ -29,7 +29,7 @@ pub fn files(home: Option[String]) -> List[(String, String)] {
     [pome]
     name = "example.com/build"
     version = "0.1.0"
-    emela = "0.29.2"
+    emela = "0.29.3"
 
     [dependencies]
     "github.com/emela-lang/cidery" = "v0.1.0"
@@ -55,13 +55,14 @@ pub fn files(home: Option[String]) -> List[(String, String)] {
   native = """
     # Builds an executable and runs it.
 
-    import Cidery.Emela.{emela_native, emela_project}
+    import Cidery.CCompile.{cc}
+    import Cidery.Emela.{emela_c, emela_project}
     import Cidery.Core.Exec.{exec}
     import Cidery.Core.Local.{Local}
     import Cidery.Core.Report.{show}
 
     fn main() {
-      with Local() { emela_project(".") |> emela_native |> exec([]) |> show }
+      with Local() { emela_project(".") |> emela_c |> cc |> exec([]) |> show }
     }
 
     """

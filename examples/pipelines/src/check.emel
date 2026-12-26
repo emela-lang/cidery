@@ -5,6 +5,6 @@ import Cidery.Core.Local.{Local}
 
 fn main() {
   with Local() {
-    emela_project("app") |> emela_check
+    _ = emela_project("app") |> emela_check
   }
 }

@@ -1,12 +1,13 @@
 # Makes the command `cidery`, as dist/cidery.
 
-import Cidery.Emela.{emela_native, emela_project}
+import Cidery.CCompile.{cc}
+import Cidery.Emela.{emela_c, emela_project}
 import Cidery.Core.Exec.{install_as}
 import Cidery.Core.Local.{Local}
 import Cidery.Core.Report.{show_path}
 
 fn main() {
   with Local() {
-    emela_project("cli") |> emela_native |> install_as("dist/cidery") |> show_path
+    emela_project("cli") |> emela_c |> cc |> install_as("dist/cidery") |> show_path
   }
 }

@@ -11,7 +11,6 @@ import Blush.{Ink, Plain}
 
 import Core.Artifacts.{Executable}
 import Core.Checks.{Checks, Group, NotPassed, check, checks, group, passed}
-import Core.Exec.{exec}
 import Core.Progress.{Board, Done, Progress, ProgressToStderr}
 import Core.Report.{require_success}
 import Core.Command.{Command, Output}
@@ -20,7 +19,7 @@ import Core.Runner.{OutputsOnDisk, RunOrPlan, Runner}
 import Core.Terminal.{Terminal}
 import Core.Testing.{Arguments, Installed, Seen, exited, observe}
 import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
-import Emela.{Js, emela_project, emela_test}
+import Core.Exec.{exec}
 
 fn run(
   args: List[String],
@@ -188,8 +187,8 @@ fn a_check_that_is_needed_outside_of_a_check_ends_the_rest() {
 
 @test
 fn a_plan_does_not_judge_tests_that_did_not_run() {
-  answers = [("emela", exited(1, "test t ... FAILED\n", ""))]
-  body = || { _ = check("tests", || program_of_emela() |> require_success) }
+  answers = [("./program", exited(1, "test t ... FAILED\n", ""))]
+  body = || { _ = check("tests", || program_with_tests() |> require_success) }
   seen = run([], answers, body)
   assert seen.result == "failure"
   assert seen.printed.contains("test t ... FAILED")
@@ -198,8 +197,9 @@ fn a_plan_does_not_judge_tests_that_did_not_run() {
   assert !planned.printed.contains("checks:")
 }
 
-fn program_of_emela() -> Output fails StepFailed uses { FileSystem, Runner, Workspace } {
-  emela_project("app") |> emela_test(Js)
+fn program_with_tests() -> Output fails StepFailed uses { Runner, Workspace } {
+  ws <- Workspace
+  Executable(file: ws.file("program")) |> exec([])
 }
 
 @test

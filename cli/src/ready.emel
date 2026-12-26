@@ -7,10 +7,10 @@ import Std.Env.{Env}
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
-import Cidery.CCompile.{VARIABLES}
-import Cidery.Emela.{CompileFailed, emela_native, emela_project}
-import Cidery.Emela.Sources
-import Cidery.Core.Artifacts.{Artifact}
+import Cidery.CCompile.{VARIABLES, cc, cc_reads}
+import Cidery.Emela.{CompileFailed, EMELA_VARIABLES, emela_c, emela_c_reads, emela_project}
+import Cidery.Core.Inputs
+import Cidery.Core.Inputs.{Inputs}
 import Cidery.Core.Machine.{Machine}
 import Cidery.Core.Options
 import Cidery.Core.Options.{NO_OPTIONS, Options}
@@ -22,19 +22,19 @@ import Cidery.Core.Workspace.{StepFailed, Workspace}
 
 import Pipelines.{Pipeline}
 
-## A text that is another one for other compilers, for other environment variables that they read and
-## on another platform. None if a compiler cannot be looked at.
+## A text that is another one for other compilers, for other environment variables that they read, on
+## another platform and in another directory. None if a compiler cannot be looked at.
 pub fn compilers() -> Option[String]
   fails StepFailed
   uses { Command, Env, FileSystem, Machine, Workspace } {
   machine <- Machine
-  options = Options(reads: VARIABLES, ..NO_OPTIONS)
+  options = Options(reads: VARIABLES.append(EMELA_VARIABLES), ..NO_OPTIONS)
   read = Options.parts("cc", Command.new("cc", []), options)
   emela = Tool.identity("emela", Command.new("emela", []))
   cc = Tool.identity("cc", Command.new("cc", []))
   (read, emela, cc) match {
     (Some(read), Some(emela), Some(cc)) -> {
-      Some(Workspace.digest([machine.platform(), emela, cc, "#{read}"]))
+      Some(Workspace.digest([machine.platform(), machine.directory(), emela, cc, "#{read}"]))
     }
     _ -> None
   }
@@ -42,15 +42,15 @@ pub fn compilers() -> Option[String]
 
 ## The path of an executable of `pipeline`, made by `compilers`. Calls `building` before it builds one.
 ##
-## What it is made of is kept in `.cidery/pipelines`: the executable, a digest, and the files that
-## the digest is of, besides `compilers`.
+## What it is made of is kept in `.cidery/pipelines`: the executable, a digest, and the files and the
+## directories that the digest is of, besides `compilers`.
 pub fn executable(
   pipeline: Pipeline,
   compilers: Option[String],
   building: fn() -> () uses { Stderr },
 ) -> String
   fails CompileFailed | StepFailed
-  uses { Env, FileSystem, Machine, Progress, Runner, Stderr, Workspace } {
+  uses { FileSystem, Machine, Progress, Runner, Stderr, Workspace } {
   known(pipeline.name, compilers) match {
     Some(path) -> path
     None -> {
@@ -61,28 +61,62 @@ pub fn executable(
 }
 
 ## The executable of the last build, if it is still good.
-fn known(name: String, compilers: Option[String]) -> Option[String] uses { FileSystem } {
+fn known(name: String, compilers: Option[String]) -> Option[String] uses { FileSystem, Machine } {
   fs <- FileSystem
   record = fs.read_text(record_file(name)) escape { _ -> "" }
   record.split("\n") match {
-    [path, before, ..files] where fs.exists(path)
-      && digest(files, compilers) == Some(before) -> Some(path)
+    [path, before, ..lines] where fs.exists(path)
+      && digest(inputs_of(lines), compilers) == Some(before) -> Some(path)
     _ -> None
   }
 }
 
 fn build(pipeline: Pipeline, compilers: Option[String]) -> String
   fails CompileFailed | StepFailed
-  uses { Env, FileSystem, Machine, Progress, Runner, Workspace } {
+  uses { FileSystem, Machine, Progress, Runner, Workspace } {
   ws <- Workspace
   project = emela_project(pipeline.path)
-  # None for a pipeline of which not all files are known. It is built each time.
-  files = Sources.of(ws.locate(Artifact.file(project))).or([])
+  read = emela_c_reads(project)
   # Read before the build: a file that changes meanwhile is then seen the next time.
-  before = digest(files, compilers)
-  path = ws.locate(emela_native(project).file)
-  write_record(pipeline.name, [path, before.or(""), ..files])
+  before = read.and_then(|read| digest(read, compilers))
+  unit = emela_c(project)
+  # The C files of `@external` are compiled where they are, and include files from there. The other
+  # sources are in the output.
+  hosts = unit.sources.filter(is_absolute)
+  included = if hosts == [] {
+    Some([])
+  } else {
+    cc_reads(unit) match {
+      []    -> None
+      files -> Some(files.filter(is_absolute))
+    }
+  }
+  path = ws.locate(cc(unit).file)
+  # None for a pipeline of which not all files are known. It is built each time.
+  (read, included) match {
+    (Some(read), Some(included)) where before != None && before == digest(read, compilers) -> {
+      all = Inputs(files: read.files.append(included), ..read)
+      write_record(pipeline.name, [path, digest(all, compilers).or(""), ..lines_of(all)])
+    }
+    _ -> write_record(pipeline.name, [path, ""])
+  }
   path
+}
+
+fn is_absolute(path: String) -> Bool {
+  path.starts_with("/")
+}
+
+fn lines_of(inputs: Inputs) -> List[String] {
+  files = inputs.files.map(|path| "file #{path}")
+  files.append(inputs.dirs.map(|path| "dir #{path}"))
+}
+
+fn inputs_of(lines: List[String]) -> Inputs {
+  paths = |kind: String| {
+    lines.filter(|line| line.starts_with(kind)).map(|line| line.split(" ").drop(1).join(" "))
+  }
+  Inputs(files: paths("file "), dirs: paths("dir "))
 }
 
 fn write_record(name: String, lines: List[String]) -> () fails StepFailed uses { FileSystem } {
@@ -99,14 +133,11 @@ fn record_file(name: String) -> String {
   ".cidery/pipelines/#{name}"
 }
 
-## Of `compilers`, and the paths and the contents of `files`. None if one cannot be read,
-## or `compilers` is None.
-fn digest(files: List[String], compilers: Option[String]) -> Option[String] uses { FileSystem } {
-  fs <- FileSystem
-  texts = files.filter_map(|file| (|| Some(fs.read_text(file)))() escape { _ -> None })
-  if files != [] && texts.length() == files.length() {
-    compilers.map(|compilers| Workspace.digest([compilers, ..files.append(texts)]))
-  } else {
-    None
+## Of `compilers` and `inputs`. None if something in it cannot be read, or `compilers` is None.
+fn digest(inputs: Inputs, compilers: Option[String]) -> Option[String]
+  uses { FileSystem, Machine } {
+  (Inputs.digest(inputs), compilers) match {
+    (Some(read), Some(compilers)) -> Some(Workspace.digest([compilers, read]))
+    _                             -> None
   }
 }

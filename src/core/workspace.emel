@@ -123,7 +123,7 @@ pub fn file_or_directory(step: String, path: String) -> File
 const IGNORED: List[String] = [".git", ".cidery", ".DS_Store"]
 
 ## Another text for other contents of the file at `path`. None if it cannot be read.
-fn contents(path: String) -> Option[String] uses { FileSystem, Machine } {
+pub fn contents(path: String) -> Option[String] uses { FileSystem, Machine } {
   fs <- FileSystem
   machine <- Machine
   text = (|| Some(fs.read_text(path)))() escape { _ -> None }

@@ -124,7 +124,7 @@ fn main() -> ExitCode {
         }
       }
     })() escape {
-      CompileFailed(rendered:) -> {
+      CompileFailed(rendered:, ..) -> {
         err.print(rendered)
         EXIT_FAILURE
       }

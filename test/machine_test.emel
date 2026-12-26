@@ -1,5 +1,6 @@
 # The host functions, on the files of this machine, and what is kept of them.
 
+import Std.Clock.{Clock}
 import Core.Command
 import Core.Command.{Command}
 import Std.Env.{Env}
@@ -84,15 +85,49 @@ fn a_stamp_is_another_one_after_a_write() {
   }
 }
 
+@test
+fn what_is_written_after_a_mark_is_told() {
+  with Process(), SystemMachine {
+    machine <- Machine
+    clock <- Clock
+    mark = "target/machine/mark"
+    write("target/machine/before", "1")
+    clock.sleep(20)
+    write(mark, "")
+    clock.sleep(20)
+    write("target/machine/after", "1")
+    assert !machine.written_since("target/machine/before", mark)
+    assert machine.written_since("target/machine/after", mark)
+    # At the same time, and nothing to look at.
+    assert machine.written_since(mark, mark)
+    assert machine.written_since("target/machine/none", mark)
+  }
+}
+
+@test
+fn the_working_directory_is_absolute() {
+  with Process(), SystemMachine {
+    machine <- Machine
+    assert machine.directory().starts_with("/")
+    write("target/machine/text", "")
+    assert machine.stamp("#{machine.directory()}/target/machine/text")
+      == machine.stamp("target/machine/text")
+  }
+}
+
 ## A tool whose file has a `stamp` and is `sha256`. Counts how often it is read.
 handler Counted(stamp: String, sha256: String): Machine {
   init(stamp: String, sha256: String) { Self(stamp:, sha256:) }
 
   fn platform() { "" }
 
+  fn directory() { "/work" }
+
   fn find(program, _dir, _path) { Some("/bin/#{program}") }
 
   fn stamp(_path) { self.stamp }
+
+  fn written_since(_path, _mark) { False }
 
   fn sha256(_path) {
     reads <- State[Int]

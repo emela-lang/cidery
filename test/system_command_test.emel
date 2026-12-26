@@ -335,7 +335,7 @@ fn many_at_once() {
 
 # ---- Interruption ----
 #
-# Emela 0.29.2 does not wait for the release of a handler when a task is interrupted
+# Emela before 0.29.3 did not wait for the release of a handler when a task was interrupted
 # (https://github.com/emela-lang/emela/pull/1158). The program is stopped, but the pipeline may go on
 # before that, so these tests wait for the end by themselves.
 
