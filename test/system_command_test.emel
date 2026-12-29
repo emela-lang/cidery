@@ -266,6 +266,8 @@ fn large_output_on_both_streams() {
 @test
 fn max_output() {
   with SystemCommand {
+    assert outcome(sh("printf x").with_max_output(1)) == "Exited(code: 0)|x|"
+    assert outcome(sh("printf xy").with_max_output(1)) == "OutputTooLarge /bin/sh 1"
     assert outcome(sh("printf 12345; printf 12345 >&2").with_max_output(5))
       == "Exited(code: 0)|12345|12345"
     assert outcome(sh("printf 123456").with_max_output(5)) == "OutputTooLarge /bin/sh 5"

@@ -184,6 +184,7 @@ fn the_c_files_of_an_executable_are_its_sources() {
   assert builds(files, []) == 1
   assert builds(files, [("./app/src/b/a.h", "2")]) == 2
   # Nothing tells what is in it.
+  assert builds([("./app/src/a.c", "#include HEADER\n")], []) == 2
   assert builds([("./app/src/a.c", "#include \"../../a.h\"\n")], []) == 2
 }
 
@@ -328,4 +329,12 @@ fn formatting_leaves_the_files_of_the_step_before() {
     },
   )
   assert seen.result == "old new text"
+}
+
+@test
+fn no_sources_give_no_identity() {
+  seen = run(exited(0, "", ""), || {
+    Sources.digest([]).or("unknown")
+  })
+  assert seen.result == "unknown"
 }

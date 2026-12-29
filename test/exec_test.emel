@@ -28,3 +28,11 @@ fn a_plan_installs_nothing() {
   assert seen.commands == ["install --version"]
   assert seen.printed.contains("+ tool")
 }
+
+@test
+fn a_verbose_plan_shows_the_command_without_running_it() {
+  seen = installed(["plan", "-v"])
+  assert seen.commands == ["install --version"]
+  assert seen.printed.contains("./dist/tool x")
+  assert !installed(["plan"]).printed.contains("./dist/tool x")
+}

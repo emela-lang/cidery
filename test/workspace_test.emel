@@ -40,3 +40,12 @@ fn what_changes_by_itself_is_not_looked_at() {
 fn a_directory_has_to_be_there() {
   assert id([]) == "`./d` is not a directory"
 }
+
+@test
+fn files_under_lists_only_visible_relative_paths() {
+  files = [("./d/z", ""), ("./d/a/b", ""), ("./d/.hidden/x", ""), ("./d/a/.file", "")]
+  [files, files.reverse()].each(|entries| {
+    seen = observe([], entries, [], || Workspace.files_under("./d").join(","))
+    assert seen.result == "a/b,z"
+  })
+}

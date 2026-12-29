@@ -1,3 +1,5 @@
+import Cidery.Core.Command.{CommandScript, TestCommand}
+import Std.State
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
 
@@ -68,12 +70,20 @@ fn builds(change: fn() -> () uses { FileSystem }) -> Int {
 
 ## `builds`, where the second start is with the compilers `next`. The first is with "1".
 fn builds_with(next: Option[String], change: fn() -> () uses { FileSystem }) -> Int {
+  builds_from("#include \"host.h\"\n", next, change)
+}
+
+fn builds_from(
+  source: String,
+  next: Option[String],
+  change: fn() -> () uses { FileSystem },
+) -> Int {
   files = [
     ("./build/src/a.emel", "1"),
     ("./build/Pome.toml", "[replace]\n\"lib\" = { path = \"../lib\" }\n"),
     ("./build/Pome.lock", "1"),
     ("./build/../lib/src/lib.emel", "1"),
-    ("./build/src/host.c", "#include \"host.h\"\n"),
+    ("./build/src/host.c", source),
     ("./build/src/host.h", "1"),
   ]
   pipeline = Pipeline(name: "a", path: "build/src/a.emel", about: "")
@@ -99,6 +109,7 @@ fn write(path: String) -> () uses { FileSystem } {
 @test
 fn an_executable_is_built_again_when_it_has_to_be() {
   assert builds(|| ()) == 1
+  assert builds_from("#include HEADER\n", Some("1"), || ()) == 2
   assert builds(|| write("./build/src/a.emel")) == 2
   assert builds(|| write("./build/../lib/src/lib.emel")) == 2
   assert builds(|| write("./build/Pome.lock")) == 2
@@ -148,4 +159,52 @@ fn init_does_not_touch_what_is_there() {
   assert started([("Pome.toml", "")], Some("../nope")).contains(
     "`../nope/src/core/runner.emel` is not found",
   )
+}
+
+@test
+fn init_adds_one_ignore_entry_and_preserves_existing_lines() {
+  wrote = "build/Pome.toml build/src/bundle.emel build/src/native.emel"
+  run = |text: String| started([("Pome.toml", ""), (".gitignore", text)], None)
+  ["", "target/\n", "target/"].each(|before| {
+    prefix = if before == "" { "" } else { "target/\n" }
+    assert run(before) == "#{wrote} .gitignore\n#{prefix}.cidery/\n"
+  })
+  [".cidery", ".cidery/", "target/\n.cidery/\nother/\n"].each(|before| {
+    assert run(before) == "#{wrote}\n#{before}"
+  })
+}
+
+@test
+fn an_unrelated_build_project_does_not_hide_the_current_project() {
+  other = [("build/Pome.toml", "[pome]\n"), ("build/src/x.emel", "fn main() {}")]
+  assert found(other) == "none"
+  assert found(other.append([("Pome.toml", MANIFEST), ("src/a.emel", "fn main() {}")])) == ". a:"
+}
+
+@test
+fn a_broken_record_only_rebuilds_its_own_pipeline() {
+  assert builds(|| write(".cidery/pipelines/b")) == 1
+  assert builds(|| write(".cidery/pipelines/a")) == 2
+}
+
+@test
+fn the_identity_depends_on_both_compilers() {
+  identity = |emela: String, cc: String| {
+    answers = [
+      ("emela", ["--version"], exited(0, emela, "")),
+      ("cc", ["--version"], exited(0, cc, "")),
+    ]
+    observe([], [], [], || {
+      (id, _) = State.run(CommandScript(answers:, received: []), || {
+        with TestCommand {
+          Ready.compilers().or("unknown") escape { StepFailed(message:, ..) -> panic(message) }
+        }
+      })
+      id
+    }).result
+  }
+  first = identity("1", "1")
+  assert first != "unknown" && first == identity("1", "1")
+  assert first != identity("2", "1")
+  assert first != identity("1", "2")
 }

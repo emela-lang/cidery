@@ -99,6 +99,10 @@ fn a_change_by_hand_is_not_lost() {
 fn a_plan_names_the_changes_and_makes_none() {
   seen = written(["plan"], [("a.emel", "1")], || (), [("a.emel", "1"), ("v1/b.emel", "2")])
   assert seen.result == "mine.emel=by hand"
+  assert seen.printed.contains("~ src/pb")
+  assert seen.printed.contains("1 new")
+  assert seen.printed.contains("2 new")
+  assert !seen.printed.contains("0 changed")
   assert seen.printed.contains("+ a.emel")
   assert seen.printed.contains("+ v1/b.emel")
 }

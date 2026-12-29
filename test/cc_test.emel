@@ -1,4 +1,4 @@
-import CCompile.{CC_OPTIONS, CUnit, CcOptions, cc_with}
+import CCompile.{CC_OPTIONS, CUnit, CcOptions, cc_reads, cc_with}
 import Std.FileSystem.{FileSystem}
 import Core.Testing.{exited, observe}
 import Core.Workspace.{StepFailed, Workspace}
@@ -51,4 +51,31 @@ fn it_compiles_again_when_a_file_that_it_reads_changes() {
   assert compiled(commands(None, || put("./o/main.c"))).length() == 2
   assert compiled(commands(None, || put("/h/host.h"))).length() == 2
   assert compiled(commands(None, || put("/h/other.h"))).length() == 1
+}
+
+@test
+fn compiler_dependencies_are_relative_to_the_unit_or_absolute() {
+  answer = exited(0, "main.o: main.c inc/a.h /lib/b.h\n", "")
+  seen = observe([], [], [("cc", answer)], || {
+    ws <- Workspace
+    unit = CUnit(dir: ws.file("src"), flags: [], sources: ["main.c"], libs: [], executable: "main")
+    (|| cc_reads(unit).join(","))() escape { StepFailed(message:, ..) -> message }
+  })
+  assert seen.result == "./src/main.c,./src/inc/a.h,/lib/b.h"
+}
+
+@test
+fn incomplete_dependencies_never_reuse_an_executable() {
+  ["", "main.o: main.c missing.h\n"].each(|deps| {
+    files = [("./o/main.c", ""), ("./o/main", "")]
+    seen = observe([], files, [("cc", exited(0, deps, ""))], || {
+      ws <- Workspace
+      unit = CUnit(dir: ws.file("o"), flags: [], sources: ["main.c"], libs: [], executable: "main")
+      (|| {
+        _ = cc_with(unit, CC_OPTIONS)
+        ws.locate(cc_with(unit, CC_OPTIONS).file)
+      })() escape { StepFailed(message:, ..) -> message }
+    })
+    assert compiled(seen.commands).length() == 2
+  })
 }

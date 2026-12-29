@@ -1,6 +1,7 @@
 # When a tool runs again, and what a plan shows.
 
 import Std.Bytes
+import Std.Clock.{Clock}
 import Core.Command
 import Core.Command.{Command, Exited, Output, Request}
 import Std.FileSystem.{FileSystem, TestFileSystem, TestFiles}
@@ -325,4 +326,38 @@ fn a_plan_makes_a_directory_for_the_steps_after_it() {
   )
   assert ran == ["a ./o/d/x"]
   assert text == "+ d   tool         new\n= d   tool         unchanged\n"
+}
+
+@test
+fn a_verbose_plan_shows_only_the_directory_command_that_runs() {
+  plan = || make_directory(["plan", "-v"], "x", "1")
+  (ran, text) = observe([plan, plan])
+  assert ran == ["a ./o/d/x"]
+  assert text.split("tool a ./o/d/x").length() == 2
+  assert text.split("= d").head().or("").contains("tool a ./o/d/x")
+}
+
+@test
+fn each_output_keeps_its_own_key() {
+  (ran, files) = observe(
+    [
+      || build("a", Some("1")),
+      || make_directory([], "x", "1"),
+      || build("a", Some("1")),
+      || make_directory([], "x", "1"),
+      || show_files("./o"),
+    ],
+  )
+  assert ran == ["a ./o/x", "a ./o/d/x"]
+  assert files.contains("x.key") && files.contains("d.key")
+}
+
+@test
+fn the_stopped_clock_returns_from_sleep_without_advancing() {
+  with Stopped {
+    clock <- Clock
+    start = clock.now()
+    clock.sleep(100)
+    assert clock.now() == start
+  }
 }

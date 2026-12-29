@@ -288,3 +288,12 @@ fn sources_have_to_be_there() {
   assert ran == []
   assert failed == ["there is nothing at `none`", "there is nothing at `none`"]
 }
+
+@test
+fn an_output_name_alone_does_not_say_where_to_write() {
+  [Text("out"), Joined([Text("--name="), OutName])].each(|arg| {
+    seen = observed([], arg)
+    assert seen.commands == []
+    assert seen.result == "nothing tells it where to write: put `Out` in its arguments"
+  })
+}

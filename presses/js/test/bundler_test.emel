@@ -6,6 +6,7 @@ import Bundler.{
   BundleOptions,
   bun_build_with,
   esbuild_with,
+  rolldown,
   rolldown_with,
   webpack_with,
 }
@@ -127,4 +128,17 @@ fn a_file_in_the_options_is_looked_at_when_reads_has_it() {
   assert runs(["--sourcemap"], []) == 1
   assert runs(["--tsconfig=options.json"], []) == 2
   assert runs(["--tsconfig=options.json"], [Contents("options.json")]) == 1
+}
+
+@test
+fn rolldown_minifies_unless_asked_not_to() {
+  files = [("./in/main.mjs", "")]
+  usual = observe([], files, [], || outcome(rolldown))
+  plain = observe([], files, [], || {
+    outcome(|entry| rolldown_with(entry, BundleOptions(minify: False, ..BUNDLE_OPTIONS)))
+  })
+  assert usual.commands
+    == ["rolldown ./in/main.mjs --file #{usual.result} --platform node --format esm --minify"]
+  assert plain.commands
+    == ["rolldown ./in/main.mjs --file #{plain.result} --platform node --format esm"]
 }

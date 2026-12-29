@@ -128,3 +128,40 @@ fn a_tool_is_read_once_until_its_stamp_changes() {
 fn ask() -> Option[String] uses { Command, Env, FileSystem, Machine, Workspace } {
   Tool.identity("tool", Command.new("tool", [])) escape { StepFailed(..) -> None }
 }
+
+handler OnPath(expected: String): Machine {
+  init(expected: String) { Self(expected:) }
+  fn platform() { "" }
+  fn find(_program, _dir, path) {
+    assert path == self.expected
+    None
+  }
+  fn stamp(_path) { "" }
+  fn sha256(_path) { None }
+}
+
+@test
+fn the_tool_is_looked_up_on_the_path_of_the_request() {
+  request = Command.new("tool", [])
+  cases = [
+    (request, "inherited"),
+    (request.clear_env(), ""),
+    (request.with_env("PATH", "a").without_env("PATH"), ""),
+    (request.without_env("PATH").with_env("PATH", "b").with_env("X", "c"), "b"),
+  ]
+  _ = State.run(TestFiles(files: [], directories: ["."]), || {
+    with (
+      TestFileSystem,
+      Silent,
+      Variables(list: [("PATH", "inherited")]),
+      LocalWorkspace(root: "o"),
+    ) {
+      cases.each(|(req, expected)| {
+        with OnPath(expected:) {
+          id = Tool.identity("tool", req) escape { StepFailed(..) -> panic("lookup") }
+          assert id == None
+        }
+      })
+    }
+  })
+}

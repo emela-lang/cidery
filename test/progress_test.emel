@@ -1,9 +1,25 @@
 # The log of a run.
 
+import Std.Clock.{TestClock}
+import Std.Instant
+import Std.State
+
 import Blush
 import Blush.{Colored, Plain}
 
-import Core.Progress.{Broken, Done, Kept, Ran, file_name, line, place, result_line}
+import Core.Progress.{
+  Progress,
+  Silent,
+  Broken,
+  Done,
+  Kept,
+  Ran,
+  file_name,
+  line,
+  place,
+  result_line,
+  taken,
+}
 
 @test
 fn a_line_tells_what_is_made_out_of_what() {
@@ -38,4 +54,25 @@ fn a_file_is_shown_by_its_name() {
 fn a_project_is_shown_by_its_path() {
   assert ["./presses/js", "./.cidery/cc-1/main", "/tmp/x/main", "."].map(place)
     == ["presses/js", "main", "main", "."]
+}
+
+@test
+fn elapsed_time_changes_units_at_one_minute() {
+  start = Instant.from_unix_milliseconds(0)
+  show = |ms: Int64| {
+    (text, _) = State.run(Instant.from_unix_milliseconds(ms), || {
+      with TestClock { taken(start) }
+    })
+    text
+  }
+  assert [0, 99, 100, 999, 1000, 59999, 60000, 61000, 125999].map(show)
+    == ["0.0s", "0.0s", "0.1s", "0.9s", "1.0s", "59.9s", "1m 0s", "1m 1s", "2m 5s"]
+}
+
+@test
+fn silent_progress_never_animates() {
+  with Silent {
+    progress <- Progress
+    assert !progress.live()
+  }
 }
