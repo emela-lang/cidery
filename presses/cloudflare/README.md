@@ -10,7 +10,7 @@ import Cidery.Core.Local.{Local}
 import CideryCloudflare.{deploy, worker_build}
 
 fn main() {
-  with Local {
+  with Local() {
     checks(|| {
       app = emela_project(".")
       types = check("types", || emela_check(app))

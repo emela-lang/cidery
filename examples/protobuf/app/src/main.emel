@@ -6,7 +6,7 @@ import Std.Process.{Process, Stdout}
 import Pb.TodoV1.{Todo}
 
 fn main() {
-  with Process {
+  with Process() {
     out <- Stdout
     out.print_line(Json.encode(Todo(id: "1", title: "Press the apples", done: False)))
   }

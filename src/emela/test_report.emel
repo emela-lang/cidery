@@ -1,0 +1,243 @@
+# Reads what a program that runs tests wrote, and shows it as `emela test` does.
+
+import Std.Bytes
+import Core.Command.{Output}
+import Std.Dynamic.{Decode, DecodeError}
+import Std.Json.{SyntaxError}
+import Std.Process.{EXIT_FAILURE, EXIT_SUCCESS, ExitCode, Stdout}
+
+import Blush.{Ink, Plain, bold, dim, green, red}
+
+import Emela.{TestPlan}
+import Core.Report
+import Core.Runner.{Runner}
+import Core.Workspace.{StepFailed}
+
+## The results of the tests of `plan` in `output`.
+pub fn read_tests(output: Output, plan: TestPlan) -> TestReport {
+  text = output.stdout |> Bytes.decode_utf8 |> Option.or("")
+  entries = lines(text).flat_map(|line| entries_of(line, plan.event_prefix))
+  ended = results_of(entries).length()
+  rest = plan.names.drop(ended) match {
+    [] -> []
+    [name, ..after] -> {
+      outcome = Aborted(code: Report.exit_code(output), not_run: after.length())
+      [Finished(TestResult(name:, outcome:))]
+    }
+  }
+  TestReport(entries: entries.append(rest), filtered_out: plan.filtered_out)
+}
+
+## Prints `report` as `emela test --reporter plain` does. The exit code tells whether all passed.
+pub fn show_tests(report: TestReport) -> ExitCode uses { Ink, Runner } {
+  runner <- Runner
+  text = render(report)
+  runner.last(|| {
+    out <- Stdout
+    out.print(text)
+    if passed(report) { EXIT_SUCCESS } else { EXIT_FAILURE }
+  })
+}
+
+## Prints the results of several programs with tests, each under its name: a line for one that passed,
+## and everything for one that did not. The exit code tells whether all passed.
+pub fn show_all_tests(reports: List[(String, TestReport)]) -> ExitCode uses { Ink, Runner } {
+  runner <- Runner
+  text = render_all(reports)
+  runner.last(|| {
+    out <- Stdout
+    out.print(text)
+    if reports.all(|(_, report)| passed(report)) { EXIT_SUCCESS } else { EXIT_FAILURE }
+  })
+}
+
+## Fails with the text of `report` if a test did not pass. For a `check` of Core.Checks. A plan does not
+## run the tests, so it does not fail.
+pub fn require_passed(report: TestReport) -> TestReport fails StepFailed uses { Ink, Runner } {
+  runner <- Runner
+  if !passed(report) && !runner.planning() {
+    fail StepFailed(step: "tests", message: "not all passed\n\n#{render(report)}")
+  }
+  report
+}
+
+pub fn render_all(reports: List[(String, TestReport)]) -> String uses { Ink } {
+  count = |reports: List[TestReport], choose: fn(TestResult) -> Bool| {
+    reports.flat_map(results).filter(choose).length()
+  }
+  is_passed = |result: TestResult| result.outcome == Passed
+  lines = reports.map(|(name, report)| {
+    if passed(report) {
+      "#{verdict(True)}  #{name}  #{dim("#{count([report], is_passed)} passed")}\n"
+    } else {
+      "#{verdict(False)}  #{bold(name)}\n#{render(report)}\n"
+    }
+  })
+  all = reports.map(|(_, report)| report)
+  failed = count(all, |result| !is_passed(result))
+  total = "#{count(all, is_passed)} passed; #{failed} failed"
+  "#{lines.join("")}\ntests: #{verdict(failed == 0) |> bold}. #{total}\n"
+}
+
+pub enum Outcome {
+  Passed
+  ## A defect, with the place of the assert that failed.
+  Defect(message: String, location: Option[String])
+  ## An error that no one handled.
+  Failed(message: String)
+  Interrupted
+  ## The program ended with `code` in this test, and `not_run` tests after it did not run.
+  Aborted(code: Int, not_run: Int)
+}
+  derive Eq, Show
+
+pub type TestResult(name: String, outcome: Outcome) derive Eq, Show
+
+## What happened, in order.
+pub enum Entry {
+  ## Text that the tests wrote to standard output.
+  Wrote(String)
+  Finished(TestResult)
+}
+  derive Eq, Show
+
+pub type TestReport(entries: List[Entry], filtered_out: Int) derive Eq, Show
+
+pub fn results(report: TestReport) -> List[TestResult] {
+  results_of(report.entries)
+}
+
+pub fn passed(report: TestReport) -> Bool {
+  failures(report).length() == 0
+}
+
+## The text of `emela test --reporter plain`.
+pub fn plain(report: TestReport) -> String {
+  with Plain { render(report) }
+}
+
+## `plain` with styles.
+pub fn render(report: TestReport) -> String uses { Ink } {
+  results = results(report)
+  failures = failures(report)
+  count = results.length()
+    + results.fold(0, |sum, result| {
+      result.outcome match {
+        Aborted(not_run:, ..) -> sum + not_run
+        _                     -> sum
+      }
+    })
+  plural = if count == 1 { "" } else { "s" }
+  body = report.entries.map(|entry| {
+    entry match {
+      Wrote(text) -> text
+      Finished(TestResult(name:, outcome:)) -> {
+        "test #{name} ... #{verdict(outcome == Passed)}\n"
+      }
+    }
+  })
+  details = if failures.length() == 0 {
+    ""
+  } else {
+    each = failures.map(
+      |result| "\n#{bold("---- #{result.name} ----")}\n#{detail(result.outcome)}\n",
+    )
+    names = failures.map(|result| "    #{result.name}\n")
+    "\nfailures:\n#{each.join("")}\nfailures:\n#{names.join("")}"
+  }
+  status = verdict(failures.length() == 0) |> bold
+  passed = "#{results.length() - failures.length()} passed"
+  summary = "#{passed}; #{failures.length()} failed; #{report.filtered_out} filtered out"
+  "running #{count} test#{plural}\n#{body.join("")}#{details}\ntest result: #{status}. #{summary}\n"
+}
+
+fn verdict(passed: Bool) -> String uses { Ink } {
+  if passed { green("ok") } else { red("FAILED") }
+}
+
+fn detail(outcome: Outcome) -> String {
+  outcome match {
+    Passed                                     -> ""
+    Defect(message:, location: Some(location)) -> " --> #{location}\ndefect: #{message}"
+    Defect(message:, location: None)           -> "defect: #{message}"
+    Failed(message:)                           -> "error: #{message}"
+    Interrupted                                -> "interrupted"
+    Aborted(code:, not_run:) -> {
+      rest = not_run match {
+        0 -> ""
+        1 -> "; 1 test after it did not run"
+        n -> "; #{n} tests after it did not run"
+      }
+      "the test runner exited with code #{code} while running this test#{rest}"
+    }
+  }
+}
+
+fn failures(report: TestReport) -> List[TestResult] {
+  results(report).filter(|result| result.outcome != Passed)
+}
+
+fn results_of(entries: List[Entry]) -> List[TestResult] {
+  entries.filter_map(|entry| {
+    entry match {
+      Finished(result) -> Some(result)
+      Wrote(_)         -> None
+    }
+  })
+}
+
+## The lines of `text`, each with its `\n`.
+fn lines(text: String) -> List[String] {
+  text.split("\n").reverse() match {
+    [] -> []
+    [last, ..rest] -> {
+      ended = rest.reverse().map(|line| "#{line}\n")
+      if last == "" { ended } else { ended.append([last]) }
+    }
+  }
+}
+
+type Event(
+  event: String,
+  name: Option[String],
+  outcome: Option[String],
+  message: Option[String],
+  location: Option[String],
+)
+  derive Decode
+
+## A test may write without a newline, and the result then follows on the same line.
+fn entries_of(line: String, prefix: String) -> List[Entry] {
+  line.split(prefix) match {
+    [written, ..rest] where rest.length() > 0 -> {
+      before = if written == "" { [] } else { [Wrote(written)] }
+      event: Option[Event] = (|| Some(Json.decode(rest.join(prefix))))() escape {
+        SyntaxError(..) -> None
+        DecodeError(..) -> None
+      }
+      event match {
+        None        -> before.append([Wrote("#{prefix}#{rest.join(prefix)}")])
+        Some(event) -> before.append(result(event))
+      }
+    }
+    _ -> [Wrote(line)]
+  }
+}
+
+## No entry for the event that says that the tests are over.
+fn result(event: Event) -> List[Entry] {
+  message = event.message.or("")
+  (event.name, event.outcome) match {
+    (Some(name), Some(outcome)) -> {
+      outcome = outcome match {
+        "ok"          -> Passed
+        "defect"      -> Defect(message:, location: event.location)
+        "error"       -> Failed(message:)
+        "interrupted" -> Interrupted
+        other         -> Failed(message: "unknown outcome `#{other}` #{message}")
+      }
+      [Finished(TestResult(name:, outcome:))]
+    }
+    _ -> []
+  }
+}

@@ -20,6 +20,8 @@ import Std.Path
 import Std.Queue.{Queue}
 import Std.Process.{Args, EXIT_SUCCESS, ExitCode, Stdout}
 
+import Core.Inputs
+import Core.Inputs.{Inputs}
 import Core.Key
 import Core.Key.{Part}
 import Core.Machine.{Machine}
@@ -63,6 +65,18 @@ pub effect Runner {
   ## `build` for a compiler that answers on its standard output. An exit code other than 0 is not a
   ## failure. `from` is the file that the question is about, if it may take long enough to show.
   suspend fn ask(step: String, request: Request, from: Option[File]) -> Output fails StepFailed
+  ## `ask` for a compiler that tells in its answer what it has read. It does not run when nothing of that
+  ## has changed, nor `request`, nor what is in `options`, and this gives the answer of the last time.
+  ##
+  ## `known` takes out of an answer what the compiler has read, and the paths of the files that it made,
+  ## which have to be there still. None if the answer depends on something else: it then runs the next time.
+  suspend fn answer(
+    step: String,
+    request: Request,
+    from: File,
+    options: Options,
+    known: fn(Output) -> Option[(Inputs, List[String])],
+  ) -> Output fails StepFailed
   ## Runs `request`, which is or starts `program`, for what it writes to its standard streams. `what`
   ## is a short form of it.
   suspend fn run(step: String, request: Request, program: File, what: String) -> Output
@@ -126,7 +140,7 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
   release {
     if self.planning {
       out <- Stdout
-      out.print(Plan.render(collected([])))
+      collected([]) |> Plan.render |> out.print
     }
   }
 
@@ -214,6 +228,24 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
     )
   }
 
+  suspend fn answer(step, request, from, options, known, resume) {
+    ws <- Workspace
+    # The answer has paths of this machine.
+    record = ws.machine_file(step, "answer #{request}")
+    key = answer_key(step, request, options)
+    output = recorded(record, key, known) match {
+      Some(output) -> output
+      None -> {
+        # Also the mark of when the compiler started.
+        write_record(step, record, "")
+        output = working(file_name(ws.locate(from)), "", step, || Tool.output(step, request))
+        write_record(step, record, record_of(record, key, output, known).or(""))
+        output
+      }
+    }
+    resume(output)
+  }
+
   suspend fn run(step, request, program, what, resume) {
     if self.planning {
       ws <- Workspace
@@ -262,8 +294,12 @@ pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
       plan(file_node(step, change, [source], out, about, []))
     } else {
       progress <- Progress
-      remember(step, out, key)
-      progress.step(Done, file_name(out), place(source), step, about)
+      if change(out, key) == Unchanged {
+        progress.step(Kept, file_name(out), place(source), step, "unchanged, #{about}")
+      } else {
+        remember(step, out, key)
+        progress.step(Done, file_name(out), place(source), step, about)
+      }
     }
     resume(())
   }
@@ -320,7 +356,86 @@ fn work(step: String, request: Request, from: List[String], out: String) -> Stri
       fail StepFailed(step:, message:)
     }
   }
-  time(Instant.since(clock.now(), start))
+  Instant.since(clock.now(), start) |> time
+}
+
+# ---- The answers of compilers ----
+
+## All that an answer depends on besides what the compiler tells. None if it is not all known.
+fn answer_key(step: String, request: Request, options: Options) -> Option[String]
+  fails StepFailed
+  uses { Command, Env, FileSystem, Machine, Workspace } {
+  machine <- Machine
+  parts(step, request, [], options).map(|parts| {
+    # An answer has absolute paths, so it is not one for a copy of the project in another directory.
+    Workspace.digest([machine.directory(), Key.render(parts)])
+  })
+}
+
+## The answer in the file `record`, if it is still good. The file has the key, the digest of what the
+## compiler has read, the exit code, and the answer as it was written.
+fn recorded(
+  record: String,
+  key: Option[String],
+  known: fn(Output) -> Option[(Inputs, List[String])],
+) -> Option[Output]
+  uses { FileSystem, Machine } {
+  fs <- FileSystem
+  text = fs.read_text(record) escape { _ -> "" }
+  text.split("\n") match {
+    [of, before, code, ..answer] where Some(of) == key -> {
+      number(code).and_then(|code| {
+        output = Output(
+          status: Exited(code:),
+          stdout: Bytes.encode_utf8(answer.join("\n")),
+          stderr: Bytes.encode_utf8(""),
+        )
+        known(output).and_then(|(inputs, made)| {
+          good = made.all(|path| fs.exists(path)) && Inputs.digest(inputs) == Some(before)
+          if good { Some(output) } else { None }
+        })
+      })
+    }
+    _ -> None
+  }
+}
+
+fn number(text: String) -> Option[Int] {
+  (|| Some(Int.parse(text)))() escape { _ -> None }
+}
+
+## The text for the file `record`, which was written when the compiler started. None if the answer is
+## not good for the next time.
+fn record_of(
+  record: String,
+  key: Option[String],
+  output: Output,
+  known: fn(Output) -> Option[(Inputs, List[String])],
+) -> Option[String]
+  uses { FileSystem, Machine } {
+  (key, output.status, Bytes.decode_utf8(output.stdout), known(output)) match {
+    (Some(key), Exited(code:), Some(answer), Some((inputs, _))) where Bytes.is_empty(
+      output.stderr,
+    ) -> {
+      # Before looking whether one was written meanwhile, so that no change is between the two.
+      digest = Inputs.digest(inputs)
+      if Inputs.written_since(inputs, record) {
+        None
+      } else {
+        digest.map(|digest| [key, digest, "#{code}", answer].join("\n"))
+      }
+    }
+    _ -> None
+  }
+}
+
+fn write_record(step: String, record: String, text: String) -> ()
+  fails StepFailed
+  uses { FileSystem } {
+  fs <- FileSystem
+  fs.write_text(record, text) escape {
+    _ -> fail StepFailed(step:, message: "cannot write `#{record}`")
+  }
 }
 
 # ---- What a file was made of ----

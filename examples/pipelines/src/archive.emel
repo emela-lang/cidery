@@ -19,5 +19,5 @@ fn tar(files: Sources) -> Archive fails StepFailed uses { Runner, Workspace } {
 }
 
 fn main() {
-  with Local { sources("app/src") |> tar |> show_path }
+  with Local() { sources("app/src") |> tar |> show_path }
 }

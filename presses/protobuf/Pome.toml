@@ -2,7 +2,7 @@
 name = "github.com/emela-lang/cidery/presses/protobuf"
 version = "0.1.0"
 module = "CideryProtobuf"
-emela = "0.29.2"
+emela = "0.29.3"
 license = "MIT"
 targets = ["js", "native"]
 

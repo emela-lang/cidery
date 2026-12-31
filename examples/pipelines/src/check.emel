@@ -4,7 +4,7 @@ import Cidery.Emela.{emela_check, emela_project}
 import Cidery.Core.Local.{Local}
 
 fn main() {
-  with Local {
-    emela_project("app") |> emela_check
+  with Local() {
+    _ = emela_project("app") |> emela_check
   }
 }

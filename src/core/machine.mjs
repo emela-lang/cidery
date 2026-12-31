@@ -7,6 +7,8 @@ import { resolve } from "node:path";
 
 export const platform = () => `${type()} ${machine()}`;
 
+export const directory = () => realpathSync(".");
+
 export const find = (program, dir, path) => {
   const places = program.includes("/") ? [program] : path.split(":").map((place) => `${place || "."}/${program}`);
   for (const place of places) {

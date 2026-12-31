@@ -6,7 +6,7 @@ import Cidery.Core.Report.{show_path}
 import CideryJs.Bundler.{rolldown}
 
 fn main() {
-  with Local {
+  with Local() {
     emela_project("app") |> emela_js |> rolldown |> show_path
   }
 }

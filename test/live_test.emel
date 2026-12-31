@@ -66,7 +66,7 @@ fn written(terminal: Bool, term: String, body: fn() -> () uses { Async, Clock, P
         Screen(on: terminal),
         Variables(term:),
         Queue[Board](capacity: 1),
-        ProgressToStderr,
+        ProgressToStderr(),
       ) { body() }
     })
   })

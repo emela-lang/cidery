@@ -8,7 +8,7 @@ import Cidery.Core.Report.{show_path}
 import CideryVite.{vite_build, vite_project}
 
 fn main() {
-  with Local { vite_project("app") |> vite_build |> show_path }
+  with Local() { vite_project("app") |> vite_build |> show_path }
 }
 ```
 

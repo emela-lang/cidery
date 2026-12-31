@@ -21,7 +21,8 @@ Why Cidery is as it is. The README tells what it does.
 | [0013](0013-any-tool-with-an-artifact.md) | Any tool that takes or makes an artifact can be a step |
 | [0014](0014-deploy-what-was-checked.md) | What is deployed is what was built and checked |
 | [0015](0015-steps-are-functions.md) | Steps are functions, and only the core has effects |
-| [0016](0016-commands-that-emela-has.md) | Cidery uses only what a release of Emela has |
+| [0016](0016-commands-that-emela-has.md) | Cidery uses only what a release of Emela has (superseded) |
+| [0017](0017-the-compiler-tells-what-it-read.md) | The compiler tells what it has read, and starts no other program |
 
 ## To add one
 

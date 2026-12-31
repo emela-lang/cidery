@@ -4,7 +4,7 @@ import Std.Console.{Console}
 import Std.Platform.{Platform}
 
 fn main() {
-  with Platform {
+  with Platform() {
     console <- Console
     console.print_line("Hello from a bundled Emela program")
   }

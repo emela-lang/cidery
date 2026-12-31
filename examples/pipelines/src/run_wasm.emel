@@ -6,7 +6,7 @@ import Cidery.Core.Report.{show}
 import Cidery.Wasmtime.{wasmtime}
 
 fn main() {
-  with Local {
+  with Local() {
     emela_project("app") |> emela_wasm |> wasmtime([]) |> show
   }
 }

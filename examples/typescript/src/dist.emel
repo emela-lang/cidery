@@ -5,7 +5,7 @@ import Cidery.Core.Local.{Local}
 import CideryTypescript.{esbuild_transpile, generated, ts_check, ts_project}
 
 fn main() {
-  with Local {
+  with Local() {
     app = ts_project("app")
     ts_check(app)
     app |> esbuild_transpile |> generated |> write_to("app/dist")

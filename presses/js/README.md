@@ -11,7 +11,7 @@ import CideryJs.Bundler.{rolldown}
 import CideryJs.Host.{node}
 
 fn main() {
-  with Local {
+  with Local() {
     emela_project("app") |> emela_js |> rolldown |> node([]) |> show
   }
 }

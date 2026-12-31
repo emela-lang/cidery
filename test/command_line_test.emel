@@ -125,7 +125,7 @@ fn once(
     Variables(list: []),
     LocalWorkspace(root: "o"),
     Queue[Node](capacity: 10),
-    RunOrPlan,
+    RunOrPlan(),
     OutputsOnDisk,
   ) {
     (|| {

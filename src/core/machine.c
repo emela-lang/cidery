@@ -29,6 +29,11 @@ char *cidery_platform(void) {
   return text;
 }
 
+char *cidery_directory(void) {
+  char *path = realpath(".", NULL);
+  return path == NULL ? copied("") : path;
+}
+
 /* `place`/`program` from `dir`, with the links followed, if it can be started. Otherwise NULL. */
 static char *startable(const char *dir, const char *place, size_t length, const char *program) {
   size_t size = strlen(dir) + length + strlen(program) + 3;

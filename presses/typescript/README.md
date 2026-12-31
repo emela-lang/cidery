@@ -9,7 +9,7 @@ import CideryJs.Bundler.{rolldown}
 import CideryTypescript.{entry, ts_project, tsc}
 
 fn main() {
-  with Local { ts_project("app") |> tsc |> entry("main.js") |> rolldown |> show_path }
+  with Local() { ts_project("app") |> tsc |> entry("main.js") |> rolldown |> show_path }
 }
 ```
 

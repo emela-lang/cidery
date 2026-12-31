@@ -1,5 +1,7 @@
 import Std.FileSystem.{FileSystem}
 import Std.Process.{Stderr}
+import Std.State
+import Std.State.{State}
 
 import Cidery.Emela.{CompileFailed}
 import Cidery.Core.Testing.{exited, observe}
@@ -54,41 +56,72 @@ fn a_project_of_pipelines_is_found_from_inside() {
   assert found([("Pome.toml", "[pome]\n"), ("src/main.emel", "fn main() {}\n")]) == "none"
 }
 
-handler Unheard: Stderr {
-  fn print(_text) { () }
-
-  fn print_line(_text) { () }
-}
-
-## How often the pipeline is compiled when the pipeline is started, `change` happens, and it is started
+## How often the pipeline is built when it is started, `change` happens, and it is started
 ## again.
 fn builds(change: fn() -> () uses { FileSystem }) -> Int {
   builds_with(Some("1"), change)
 }
 
+## The answer of a compiler that reads `a.emel` and `lib.emel`, for a program with a C file.
+const ANSWER: String = """
+  {
+    "api": 1, "ok": true, "diagnostics": [], "rendered": "", "project": null,
+    "inputs": {
+      "files": ["/w/build/Pome.lock", "/w/build/src/a.emel", "/w/lib.emel", "/w/host.c"],
+      "dirs": ["/w/build/src"]
+    },
+    "output": {
+      "entry": null, "files": ["main.c"], "packages": null, "tests": null,
+      "cc": {"flags": [], "sources": ["main.c", "/w/host.c"], "libs": [], "executable": "main"}
+    }
+  }
+  """
+
 ## `builds`, where the second start is with the compilers `next`. The first is with "1".
 fn builds_with(next: Option[String], change: fn() -> () uses { FileSystem }) -> Int {
   files = [
     ("./build/src/a.emel", "1"),
-    ("./build/Pome.toml", "[replace]\n\"lib\" = { path = \"../lib\" }\n"),
-    ("./build/Pome.lock", "1"),
-    ("./build/../lib/src/lib.emel", "1"),
-    ("./build/src/host.c", "#include \"host.h\"\n"),
-    ("./build/src/host.h", "1"),
+    ("/w/build/Pome.lock", "1"),
+    ("/w/build/src/a.emel", "1"),
+    ("/w/lib.emel", "1"),
+    ("/w/host.c", "1"),
+    ("/w/host.h", "1"),
   ]
   pipeline = Pipeline(name: "a", path: "build/src/a.emel", about: "")
-  observe([], files, [], || {
-    with Unheard {
-      (|| {
-        _ = Ready.executable(pipeline, Some("1"), || ())
-        change()
-        Ready.executable(pipeline, next, || ())
-      })() escape {
-        CompileFailed(rendered:) -> rendered
-        StepFailed(message:, ..) -> message
+  answers = [
+    ("emela", exited(0, ANSWER, "")),
+    ("cc", exited(0, "main.o: main.c\nhost.o: /w/host.c /w/host.h\n", "")),
+  ]
+  seen = observe([], files, answers, || {
+    (_, count) = State.run(0, || {
+      with Counted {
+        building = || {
+          err <- Stderr
+          err.print("building")
+        }
+        (|| {
+          _ = Ready.executable(pipeline, Some("1"), building)
+          change()
+          Ready.executable(pipeline, next, building)
+        })() escape {
+          CompileFailed(rendered:, ..) -> panic(rendered)
+          StepFailed(message:, ..)     -> panic(message)
+        }
       }
-    }
-  }).commands.filter(|command| command.starts_with("emela check")).length()
+    })
+    "#{count}"
+  })
+  Int.parse(seen.result) escape { _ -> 0 }
+}
+
+## Counts what is written to standard error.
+handler Counted: Stderr {
+  fn print(_text) {
+    count <- State[Int]
+    count.update(|n| n + 1)
+  }
+
+  fn print_line(_text) { () }
 }
 
 fn write(path: String) -> () uses { FileSystem } {
@@ -99,14 +132,16 @@ fn write(path: String) -> () uses { FileSystem } {
 @test
 fn an_executable_is_built_again_when_it_has_to_be() {
   assert builds(|| ()) == 1
-  assert builds(|| write("./build/src/a.emel")) == 2
-  assert builds(|| write("./build/../lib/src/lib.emel")) == 2
-  assert builds(|| write("./build/Pome.lock")) == 2
-  assert builds(|| write("./build/src/host.c")) == 2
-  assert builds(|| write("./build/src/host.h")) == 2
+  assert builds(|| write("/w/build/src/a.emel")) == 2
+  assert builds(|| write("/w/build/src/new.emel")) == 2
+  assert builds(|| write("/w/lib.emel")) == 2
+  assert builds(|| write("/w/build/Pome.lock")) == 2
+  assert builds(|| write("/w/host.c")) == 2
+  # The compiler of Emela does not know it, and the one of C does.
+  assert builds(|| write("/w/host.h")) == 2
   assert builds_with(Some("2"), || ()) == 2
   assert builds_with(None, || ()) == 2
-  assert builds(|| write("unrelated.emel")) == 1
+  assert builds(|| write("/w/unrelated.emel")) == 1
 }
 
 fn started(files: List[(String, String)], home: Option[String]) -> String {

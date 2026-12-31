@@ -69,11 +69,11 @@ handler NoArguments: Args {
 }
 
 fn main() -> ExitCode {
-  action = with Process.Process {
+  action = with Process.Process() {
     args <- Args
     parse(args.list())
   }
-  with Local, NoArguments, Silent, Exec {
+  with Local(), NoArguments, Silent, Exec {
     out <- Stdout
     err <- Stderr
     env <- Env
@@ -124,7 +124,7 @@ fn main() -> ExitCode {
         }
       }
     })() escape {
-      CompileFailed(rendered:) -> {
+      CompileFailed(rendered:, ..) -> {
         err.print(rendered)
         EXIT_FAILURE
       }
