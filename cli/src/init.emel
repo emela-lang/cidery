@@ -32,8 +32,8 @@ pub fn files(home: Option[String]) -> List[(String, String)] {
     emela = "0.30.0"
 
     [dependencies]
-    "github.com/emela-lang/cidery" = "v0.1.0"
-    "github.com/emela-lang/cidery/presses/js" = "v0.1.0"
+    "github.com/emela-lang/cidery" = "v0.2.0"
+    "github.com/emela-lang/cidery/presses/js" = "v0.2.0"
 
     #{replace}[external]
     allow = ["github.com/emela-lang/cidery"]

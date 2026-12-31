@@ -1,13 +1,13 @@
 [pome]
 name = "github.com/emela-lang/cidery/presses/js"
-version = "0.1.0"
+version = "0.2.0"
 module = "CideryJs"
 emela = "0.30.0"
 license = "MIT"
 targets = ["js", "native"]
 
 [dependencies]
-"github.com/emela-lang/cidery" = "v0.1.0"
+"github.com/emela-lang/cidery" = "v0.2.0"
 
 [replace]
 "github.com/emela-lang/cidery" = { path = "../.." }

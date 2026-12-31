@@ -202,8 +202,8 @@ version = "0.1.0"
 emela = "0.30.0"
 
 [dependencies]
-"github.com/emela-lang/cidery" = "v0.1.0"
-"github.com/emela-lang/cidery/presses/js" = "v0.1.0"
+"github.com/emela-lang/cidery" = "v0.2.0"
+"github.com/emela-lang/cidery/presses/js" = "v0.2.0"
 
 [external]
 allow = ["github.com/emela-lang/cidery"]
@@ -247,7 +247,7 @@ Without mise, take the archive for your machine from the
 
 ```sh
 target=aarch64-apple-darwin    # or x86_64-unknown-linux-gnu
-curl -fsSL "https://github.com/emela-lang/cidery/releases/download/v0.1.0/cidery-v0.1.0-$target.tar.gz" |
+curl -fsSL "https://github.com/emela-lang/cidery/releases/download/v0.2.0/cidery-v0.2.0-$target.tar.gz" |
   tar -xz -C ~/.local/bin cidery
 ```
 
