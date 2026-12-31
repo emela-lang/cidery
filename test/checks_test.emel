@@ -251,12 +251,12 @@ fn a_failure_in_a_group_leaves_the_other_groups() {
   assert seen.printed.contains("1 passed; 1 failed")
 }
 
-handler Screen(on: Bool): Terminal {
-  init(on: Bool) { Self(on:) }
+dyn handler Screen(on: Bool) -> Terminal {
+  provide {
+    fn stdout() { on }
 
-  fn stdout() { self.on }
-
-  fn stderr() { self.on }
+    fn stderr() { on }
+  }
 }
 
 handler NoColor: Env {
@@ -299,7 +299,7 @@ fn log(
 }
 
 handler NoPrograms: Command {
-  suspend fn run(_request, _resume) { panic("no program is started") }
+  fn run(_request) { panic("no program is started") }
 }
 
 fn sleep(ms: Int) -> () uses { Async, Clock } {

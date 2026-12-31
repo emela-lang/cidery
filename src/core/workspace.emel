@@ -47,21 +47,24 @@ pub effect Workspace {
 }
 
 ## Keeps the output of the steps under `root`.
-pub handler LocalWorkspace(root: String): Workspace {
-  init(root: String) { Self(root:) }
+pub dyn handler LocalWorkspace(root: String) -> Workspace {
+  with fs = FileSystem {
+    provide {
+      fn file(path) { File(path: explicit(path), id: None) }
 
-  fn file(path) { File(path: explicit(path), id: None) }
+      fn made(path, id) { File(path: explicit(path), id:) }
 
-  fn made(path, id) { File(path: explicit(path), id:) }
+      fn locate(file) { file.path }
 
-  fn locate(file) { file.path }
+      fn output(step, key) {
+        with FileSystem by fs { create(step, Path.join(root, "#{step}-#{digest(key)}")) }
+      }
 
-  suspend fn output(step, key, resume) {
-    resume(create(step, Path.join(self.root, "#{step}-#{digest(key)}")))
-  }
-
-  suspend fn machine_file(step, name, resume) {
-    resume(Path.join(create(step, Path.join(self.root, "local")), digest([name])))
+      fn machine_file(step, name) {
+        dir = with FileSystem by fs { create(step, Path.join(root, "local")) }
+        Path.join(dir, digest([name]))
+      }
+    }
   }
 }
 

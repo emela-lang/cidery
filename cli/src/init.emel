@@ -29,7 +29,7 @@ pub fn files(home: Option[String]) -> List[(String, String)] {
     [pome]
     name = "example.com/build"
     version = "0.1.0"
-    emela = "0.29.3"
+    emela = "0.30.0"
 
     [dependencies]
     "github.com/emela-lang/cidery" = "v0.1.0"

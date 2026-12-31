@@ -110,9 +110,9 @@ pub effect Outputs {
 }
 
 pub handler OutputsOnDisk: Outputs {
-  suspend fn is_made(path, resume) {
+  fn is_made(path) {
     fs <- FileSystem
-    resume(fs.exists(path))
+    fs.exists(path)
   }
 }
 
@@ -130,217 +130,241 @@ enum Change {
 ## pipeline has ended, and with `plan -v` the commands as well.
 ##
 ## What a file was made of is kept next to it, in a file that ends with `.key` (Key).
-pub handler RunOrPlan(planning: Bool, commands: Bool): Runner {
-  init() {
-    args <- Args
-    planning = args.get(0) == Some("plan")
-    Self(planning:, commands: planning && args.get(1) == Some("-v"))
-  }
-
-  release {
-    if self.planning {
-      out <- Stdout
-      collected([]) |> Plan.render |> out.print
-    }
-  }
-
-  suspend fn start(file, resume) {
-    if self.planning {
-      ws <- Workspace
-      path = ws.locate(file)
-      name = if path.starts_with("./") { path.split("./").drop(1).join("./") } else { path }
-      plan(Node(id: Some(path), name:, ..NODE))
-    }
-    resume(())
-  }
-
-  suspend fn make(step, request, inputs, options, out, resume) {
-    ws <- Workspace
-    key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
-    change = change(out, key)
-    from = inputs.map(|input| ws.locate(input))
-    if self.planning {
-      details = if self.commands && change != Unchanged { [words(request)] } else { [] }
-      plan(file_node(step, change, from, out, "", details))
-    } else if change == Unchanged {
-      progress <- Progress
-      progress.step(Kept, file_name(out), names(from), step, "unchanged")
-    } else {
-      progress <- Progress
-      # A tool that fails may leave half a file, which must not look finished.
-      forget(step, out)
-      if options.must_write { remove_file(step, out) }
-      make_parent(step, out)
-      spent = work(step, request, from, out)
-      if options.must_write { expect_file(step, from, out) }
-      remember(step, out, key)
-      progress.step(Done, file_name(out), names(from), step, spent)
-    }
-    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
-  }
-
-  suspend fn make_directory(step, request, inputs, options, out, resume) {
-    ws <- Workspace
-    progress <- Progress
-    key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
-    change = change(out, key)
-    from = inputs.map(|input| ws.locate(input))
-    if change == Unchanged {
-      if !self.planning {
-        progress.step(Kept, file_name(out), names(from), step, "unchanged")
-      }
-    } else {
-      make_parent(step, out)
-      make_empty(step, out)
-      spent = work(step, request, from, out)
-      remember(step, out, key)
-      if !self.planning { progress.step(Done, file_name(out), names(from), step, spent) }
-    }
-    if self.planning {
-      details = if self.commands && change != Unchanged { [words(request)] } else { [] }
-      plan(file_node(step, change, from, out, "", details))
-    }
-    resume(ws.made(out, key.map(|key| Workspace.digest([key]))))
-  }
-
-  suspend fn build(step, request, from, resume) {
-    ws <- Workspace
-    name = file_name(ws.locate(from))
-    working(name, "", step, || Tool.run(step, request)) escape {
-      StepFailed(step:, message:) -> {
-        progress <- Progress
-        progress.step(Broken, name, "", step, "")
-        fail StepFailed(step:, message:)
-      }
-    }
-    resume(())
-  }
-
-  suspend fn ask(step, request, from, resume) {
-    resume(
-      from match {
-        Some(from) -> {
-          ws <- Workspace
-          working(file_name(ws.locate(from)), "", step, || Tool.output(step, request))
-        }
-        None -> Tool.output(step, request)
-      },
-    )
-  }
-
-  suspend fn answer(step, request, from, options, known, resume) {
-    ws <- Workspace
-    # The answer has paths of this machine.
-    record = ws.machine_file(step, "answer #{request}")
-    key = answer_key(step, request, options)
-    output = recorded(record, key, known) match {
-      Some(output) -> output
-      None -> {
-        # Also the mark of when the compiler started.
-        write_record(step, record, "")
-        output = working(file_name(ws.locate(from)), "", step, || Tool.output(step, request))
-        write_record(step, record, record_of(record, key, output, known).or(""))
-        output
-      }
-    }
-    resume(output)
-  }
-
-  suspend fn run(step, request, program, what, resume) {
-    if self.planning {
-      ws <- Workspace
-      from = [ws.locate(program)]
-      plan(
-        Node(
-          from:,
-          mark: Start,
-          name: what,
-          step:,
-          details: if self.commands { [words(request)] } else { [] },
-          ..NODE,
-        ),
-      )
-      nothing = Bytes.encode_utf8("")
-      resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
-    } else {
-      progress <- Progress
-      clock <- Clock
-      ws <- Workspace
-      name = place(ws.locate(program))
-      from = if what.starts_with(file_name(name)) { "" } else { name }
-      start = clock.now()
-      output = working(what, from, step, || Tool.output(step, request)) escape {
-        StepFailed(step:, message:) -> {
-          progress.step(Broken, what, from, step, "")
-          fail StepFailed(step:, message:)
+pub dyn handler RunOrPlan() -> Runner {
+  args <- Args
+  planning = args.get(0) == Some("plan")
+  commands = planning && args.get(1) == Some("-v")
+  with (
+    clock = Clock,
+    cmd = Command,
+    env = Env,
+    fs = FileSystem,
+    machine = Machine,
+    nodes = Queue[Node],
+    out = Stdout,
+    outputs = Outputs,
+    progress = Progress,
+    ws = Workspace,
+  ) {
+    provide {
+      fn start(file) {
+        if planning {
+          path = ws.locate(file)
+          name = if path.starts_with("./") { path.split("./").drop(1).join("./") } else { path }
+          plan(nodes, Node(id: Some(path), name:, ..NODE))
         }
       }
-      progress.step(Ran, what, from, step, taken(start))
-      resume(output)
-    }
-  }
 
-  suspend fn compiled(step, from, file, about, resume) {
-    ws <- Workspace
-    out = ws.locate(file)
-    key = Workspace.own_id(file).map(|id| Key.render([Part(label: "output", value: id)]))
-    source = ws.locate(from)
-    if self.planning {
-      # The compiler has run, and does not tell what has changed.
-      change = change(out, key) match {
-        Changed(..) -> Changed(parts: [])
-        other       -> other
+      fn make(step, request, inputs, options, out) {
+        with (
+          Clock by clock,
+          Command by cmd,
+          Env by env,
+          FileSystem by fs,
+          Machine by machine,
+          Outputs by outputs,
+          Progress by progress,
+          Workspace by ws,
+        ) {
+          key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
+          change = change(out, key)
+          from = inputs.map(|input| ws.locate(input))
+          if planning {
+            details = if commands && change != Unchanged { [words(request)] } else { [] }
+            plan(nodes, file_node(step, change, from, out, "", details))
+          } else if change == Unchanged {
+            progress.step(Kept, file_name(out), names(from), step, "unchanged")
+          } else {
+            # A tool that fails may leave half a file, which must not look finished.
+            forget(step, out)
+            if options.must_write { remove_file(step, out) }
+            make_parent(step, out)
+            spent = work(step, request, from, out)
+            if options.must_write { expect_file(step, from, out) }
+            remember(step, out, key)
+            progress.step(Done, file_name(out), names(from), step, spent)
+          }
+          ws.made(out, key.map(|key| Workspace.digest([key])))
+        }
       }
-      plan(file_node(step, change, [source], out, about, []))
-    } else {
-      progress <- Progress
-      if change(out, key) == Unchanged {
-        progress.step(Kept, file_name(out), place(source), step, "unchanged, #{about}")
-      } else {
-        remember(step, out, key)
-        progress.step(Done, file_name(out), place(source), step, about)
+
+      fn make_directory(step, request, inputs, options, out) {
+        with (
+          Clock by clock,
+          Command by cmd,
+          Env by env,
+          FileSystem by fs,
+          Machine by machine,
+          Progress by progress,
+          Workspace by ws,
+        ) {
+          key = parts(step, request, inputs, options).map(|parts| Key.render(parts))
+          change = change(out, key)
+          from = inputs.map(|input| ws.locate(input))
+          if change == Unchanged {
+            if !planning {
+              progress.step(Kept, file_name(out), names(from), step, "unchanged")
+            }
+          } else {
+            make_parent(step, out)
+            make_empty(step, out)
+            spent = work(step, request, from, out)
+            remember(step, out, key)
+            if !planning { progress.step(Done, file_name(out), names(from), step, spent) }
+          }
+          if planning {
+            details = if commands && change != Unchanged { [words(request)] } else { [] }
+            plan(nodes, file_node(step, change, from, out, "", details))
+          }
+          ws.made(out, key.map(|key| Workspace.digest([key])))
+        }
       }
-    }
-    resume(())
-  }
 
-  suspend fn did(step, from, what, file, about, resume) {
-    ws <- Workspace
-    source = ws.locate(from)
-    if self.planning {
-      id = file.map(|file| ws.locate(file))
-      plan(Node(id:, from: [source], mark: Plan.Done, name: what, step:, about:, details: []))
-    } else {
-      progress <- Progress
-      progress.step(Done, what, place(source), step, about)
-    }
-    resume(())
-  }
+      fn build(step, request, from) {
+        with Clock by clock, Command by cmd, Progress by progress {
+          name = file_name(ws.locate(from))
+          working(name, "", step, || Tool.run(step, request)) escape {
+            StepFailed(step:, message:) -> {
+              progress.step(Broken, name, "", step, "")
+              fail StepFailed(step:, message:)
+            }
+          }
+        }
+      }
 
-  suspend fn write(step, from, what, about, details, work, resume) {
-    ws <- Workspace
-    if self.planning {
-      mark = if details == [] { Keep } else { Replace }
-      plan(Node(from: [ws.locate(from)], mark:, name: what, step:, about:, details:, ..NODE))
-    } else {
-      progress <- Progress
-      work()
-      progress.step(if details == [] { Kept } else { Done }, what, "", step, about)
-    }
-    resume(())
-  }
+      fn ask(step, request, from) {
+        with Clock by clock, Command by cmd, Progress by progress {
+          from match {
+            Some(from) -> {
+              working(file_name(ws.locate(from)), "", step, || Tool.output(step, request))
+            }
+            None -> Tool.output(step, request)
+          }
+        }
+      }
 
-  fn last(show) {
-    if self.planning {
-      EXIT_SUCCESS
-    } else {
-      progress <- Progress
-      progress.clear()
-      show()
+      fn answer(step, request, from, options, known) {
+        with (
+          Clock by clock,
+          Command by cmd,
+          Env by env,
+          FileSystem by fs,
+          Machine by machine,
+          Progress by progress,
+          Workspace by ws,
+        ) {
+          # The answer has paths of this machine.
+          record = ws.machine_file(step, "answer #{request}")
+          key = answer_key(step, request, options)
+          recorded(record, key, known) match {
+            Some(output) -> output
+            None -> {
+              # Also the mark of when the compiler started.
+              write_record(step, record, "")
+              output = working(file_name(ws.locate(from)), "", step, || Tool.output(step, request))
+              write_record(step, record, record_of(record, key, output, known).or(""))
+              output
+            }
+          }
+        }
+      }
+
+      fn run(step, request, program, what) {
+        with Clock by clock, Command by cmd, Progress by progress {
+          if planning {
+            from = [ws.locate(program)]
+            plan(
+              nodes,
+              Node(
+                from:,
+                mark: Start,
+                name: what,
+                step:,
+                details: if commands { [words(request)] } else { [] },
+                ..NODE,
+              ),
+            )
+            nothing = Bytes.encode_utf8("")
+            Output(status: Exited(code: 0), stdout: nothing, stderr: nothing)
+          } else {
+            name = place(ws.locate(program))
+            from = if what.starts_with(file_name(name)) { "" } else { name }
+            start = clock.now()
+            output = working(what, from, step, || Tool.output(step, request)) escape {
+              StepFailed(step:, message:) -> {
+                progress.step(Broken, what, from, step, "")
+                fail StepFailed(step:, message:)
+              }
+            }
+            progress.step(Ran, what, from, step, taken(start))
+            output
+          }
+        }
+      }
+
+      fn compiled(step, from, file, about) {
+        with FileSystem by fs {
+          out = ws.locate(file)
+          key = Workspace.own_id(file).map(|id| Key.render([Part(label: "output", value: id)]))
+          source = ws.locate(from)
+          if planning {
+            # The compiler has run, and does not tell what has changed.
+            change = change(out, key) match {
+              Changed(..) -> Changed(parts: [])
+              other       -> other
+            }
+            plan(nodes, file_node(step, change, [source], out, about, []))
+          } else {
+            if change(out, key) == Unchanged {
+              progress.step(Kept, file_name(out), place(source), step, "unchanged, #{about}")
+            } else {
+              remember(step, out, key)
+              progress.step(Done, file_name(out), place(source), step, about)
+            }
+          }
+        }
+      }
+
+      fn did(step, from, what, file, about) {
+        source = ws.locate(from)
+        if planning {
+          id = file.map(|file| ws.locate(file))
+          plan(
+            nodes,
+            Node(id:, from: [source], mark: Plan.Done, name: what, step:, about:, details: []),
+          )
+        } else {
+          progress.step(Done, what, place(source), step, about)
+        }
+      }
+
+      fn write(step, from, what, about, details, work) {
+        if planning {
+          mark = if details == [] { Keep } else { Replace }
+          plan(
+            nodes,
+            Node(from: [ws.locate(from)], mark:, name: what, step:, about:, details:, ..NODE),
+          )
+        } else {
+          with FileSystem by fs { work() }
+          progress.step(if details == [] { Kept } else { Done }, what, "", step, about)
+        }
+      }
+
+      fn last(show) {
+        if planning {
+          EXIT_SUCCESS
+        } else {
+          progress.clear()
+          with Stdout by out { show() }
+        }
+      }
+
+      fn planning() { planning }
+
+      release { if planning { collected(nodes, []) |> Plan.render |> out.print } }
     }
   }
-
-  fn planning() { self.planning }
 }
 
 ## Runs `request`, which makes `out` out of `from`, and gives the time that it took.
@@ -612,15 +636,13 @@ fn file_node(
 }
 
 ## Keeps `node` until the plan is shown.
-fn plan(node: Node) -> () uses { Queue[Node] } {
-  queue <- Queue[Node]
+fn plan(queue: use Queue[Node], node: Node) -> () {
   _ = queue.try_offer(node)
 }
 
-fn collected(nodes: List[Node]) -> List[Node] uses { Queue[Node] } {
-  queue <- Queue[Node]
-  queue.poll() match {
-    Some(node) -> collected(nodes.append([node]))
+fn collected(queue: use Queue[Node], nodes: List[Node]) -> List[Node] {
+  queue.try_take() match {
+    Some(node) -> collected(queue, nodes.append([node]))
     None       -> nodes
   }
 }

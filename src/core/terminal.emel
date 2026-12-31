@@ -24,11 +24,10 @@ pub handler SystemTerminal: Terminal {
 }
 
 ## Styles what goes to standard output, if people see it there.
-pub handler StdoutInk(on: Bool): Ink {
-  init() {
-    terminal <- Terminal
-    Self(on: Blush.wanted(terminal.stdout()))
+pub dyn handler StdoutInk() -> Ink {
+  terminal <- Terminal
+  on = Blush.wanted(terminal.stdout())
+  provide {
+    fn enabled() { on }
   }
-
-  fn enabled() { self.on }
 }

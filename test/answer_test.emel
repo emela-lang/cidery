@@ -20,44 +20,42 @@ import Core.Testing.{Arguments, Stopped, Variables}
 import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## A compiler that answers with the text of `/in`, and counts how often it does.
-handler Compiler(code: Int, stderr: String): Command {
-  init(code: Int, stderr: String) { Self(code:, stderr:) }
-
-  suspend fn run(request, resume) {
-    if request.args == ["--version"] {
-      resume(Output(status: Exited(code: 0), stdout: Bytes.empty(), stderr: Bytes.empty()))
-    } else {
-      fs <- FileSystem
-      count <- State[Int]
-      count.update(|n| n + 1)
-      text = fs.read_text("/in") escape { _ -> "" }
-      resume(
-        Output(
-          status: Exited(code: self.code),
-          stdout: Bytes.encode_utf8("#{text}\n\nend"),
-          stderr: Bytes.encode_utf8(self.stderr),
-        ),
-      )
+dyn handler Compiler(code: Int, stderr: String) -> Command {
+  with fs = FileSystem, count = State[Int] {
+    provide {
+      fn run(request) {
+        if request.args == ["--version"] {
+          Output(status: Exited(code: 0), stdout: Bytes.empty(), stderr: Bytes.empty())
+        } else {
+          count.update(|n| n + 1)
+          text = fs.read_text("/in") escape { _ -> "" }
+          Output(
+            status: Exited(code:),
+            stdout: Bytes.encode_utf8("#{text}\n\nend"),
+            stderr: Bytes.encode_utf8(stderr),
+          )
+        }
+      }
     }
   }
 }
 
 ## The machine where a pipeline runs in `directory`, and where the files change while the compiler runs if
 ## it is `busy`.
-handler Place(directory: String, busy: Bool): Machine {
-  init(directory: String, busy: Bool) { Self(directory:, busy:) }
+dyn handler Place(directory: String, busy: Bool) -> Machine {
+  provide {
+    fn platform() { "Test cpu" }
 
-  fn platform() { "Test cpu" }
+    fn directory() { directory }
 
-  fn directory() { self.directory }
+    fn find(program, _dir, _path) { Some("/bin/#{program}") }
 
-  fn find(program, _dir, _path) { Some("/bin/#{program}") }
+    fn stamp(_path) { "1" }
 
-  fn stamp(_path) { "1" }
+    fn written_since(_path, _mark) { busy }
 
-  fn written_since(_path, _mark) { self.busy }
-
-  fn sha256(path) { Some(path) }
+    fn sha256(path) { Some(path) }
+  }
 }
 
 ## How a compiler is asked.

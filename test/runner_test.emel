@@ -19,18 +19,20 @@ import Core.Workspace.{LocalWorkspace, StepFailed, Workspace}
 
 ## A tool that makes the file in its last argument, and fails when its first one is `bad`. Records
 ## the arguments, except for `--version`.
-handler Maker(version: String): Command {
-  init(version: String) { Self(version:) }
-
-  suspend fn run(request, resume) {
-    st <- State[List[String]]
-    fs <- FileSystem
-    if request.args == ["--version"] {
-      resume(output(0, self.version))
-    } else {
-      st.update(|ran| ran.append([request.args.join(" ")]))
-      fs.write_text(request.args.last().or("none"), "made") escape { _ -> panic("cannot write") }
-      resume(output(if request.args.head() == Some("bad") { 1 } else { 0 }, ""))
+dyn handler Maker(version: String) -> Command {
+  with st = State[List[String]], fs = FileSystem {
+    provide {
+      fn run(request) {
+        if request.args == ["--version"] {
+          output(0, version)
+        } else {
+          st.update(|ran| ran.append([request.args.join(" ")]))
+          fs.write_text(request.args.last().or("none"), "made") escape {
+            _ -> panic("cannot write")
+          }
+          output(if request.args.head() == Some("bad") { 1 } else { 0 }, "")
+        }
+      }
     }
   }
 }

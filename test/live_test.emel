@@ -35,22 +35,22 @@ fn the_spinner_turns() {
     == ["⠋", "⠋", "⠙", "⠏", "⠋"]
 }
 
-handler Screen(on: Bool): Terminal {
-  init(on: Bool) { Self(on:) }
+dyn handler Screen(on: Bool) -> Terminal {
+  provide {
+    fn stdout() { on }
 
-  fn stdout() { self.on }
-
-  fn stderr() { self.on }
+    fn stderr() { on }
+  }
 }
 
-handler Variables(term: String): Env {
-  init(term: String) { Self(term:) }
-
-  fn get(name) {
-    name match {
-      "TERM"     -> Some(self.term)
-      "NO_COLOR" -> Some("1")
-      _          -> None
+dyn handler Variables(term: String) -> Env {
+  provide {
+    fn get(name) {
+      name match {
+        "TERM"     -> Some(term)
+        "NO_COLOR" -> Some("1")
+        _          -> None
+      }
     }
   }
 }

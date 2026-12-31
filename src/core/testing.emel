@@ -52,7 +52,7 @@ pub fn observe(
             LocalWorkspace(root: "out"),
             Queue[Node](capacity: 100),
             RunOrPlan(),
-            MadeByNobody,
+            MadeByNobody(),
           ) { body() }
         }
       })
@@ -71,61 +71,65 @@ pub fn exited(code: Int, stdout: String, stderr: String) -> Output {
 }
 
 ## The arguments of the program.
-pub handler Arguments(list: List[String]): Args {
-  init(list: List[String]) { Self(list:) }
+pub dyn handler Arguments(list: List[String]) -> Args {
+  provide {
+    fn get(index) { list.get(index) }
 
-  fn get(index) { self.list.get(index) }
-
-  fn list() { self.list }
+    fn list() { list }
+  }
 }
 
 ## The environment variables of the program.
-pub handler Variables(list: List[(String, String)]): Env {
-  init(list: List[(String, String)]) { Self(list:) }
-
-  fn get(name) { self.list.find(|(key, _)| key == name).map(|(_, value)| value) }
+pub dyn handler Variables(list: List[(String, String)]) -> Env {
+  provide {
+    fn get(name) { list.find(|(key, _)| key == name).map(|(_, value)| value) }
+  }
 }
 
 ## A machine that has every program, in `/bin`. Another `build` is another file for each of them.
-pub handler Installed(build: String): Machine {
-  init(build: String) { Self(build:) }
+pub dyn handler Installed(build: String) -> Machine {
+  provide {
+    fn platform() { "Test cpu" }
 
-  fn platform() { "Test cpu" }
+    fn directory() { "/work" }
 
-  fn directory() { "/work" }
+    fn find(program, _dir, _path) { Some("/bin/#{program}") }
 
-  fn find(program, _dir, _path) { Some("/bin/#{program}") }
+    fn stamp(_path) { build }
 
-  fn stamp(_path) { self.build }
+    fn written_since(_path, _mark) { False }
 
-  fn written_since(_path, _mark) { False }
-
-  fn sha256(path) { Some("#{path} #{self.build}") }
+    fn sha256(path) { Some("#{path} #{build}") }
+  }
 }
 
 ## A clock on which no time passes.
 pub handler Stopped: Clock {
-  suspend fn sleep(_ms, resume) { resume(()) }
+  fn sleep(_ms) { () }
 
   fn now() { Instant.from_unix_milliseconds(0) }
 }
 
-handler Answering(answers: List[(String, Output)]): Command {
-  init(answers: List[(String, Output)]) { Self(answers:) }
-
-  suspend fn run(request, resume) {
-    st <- State[List[String]]
-    st.update(|received| received.append([[request.program, ..request.args].join(" ")]))
-    found = self.answers.find(|(program, _)| program == request.program)
-    resume(found.map(|(_, output)| output).or(exited(0, "", "")))
+dyn handler Answering(answers: List[(String, Output)]) -> Command {
+  with st = State[List[String]] {
+    provide {
+      fn run(request) {
+        st.update(|received| received.append([[request.program, ..request.args].join(" ")]))
+        found = answers.find(|(program, _)| program == request.program)
+        found.map(|(_, output)| output).or(exited(0, "", ""))
+      }
+    }
   }
 }
 
 ## Puts an empty file where a program had to make one, so that the step is as good as made.
-handler MadeByNobody: Outputs {
-  suspend fn is_made(path, resume) {
-    fs <- FileSystem
-    if !fs.exists(path) { fs.write_text(path, "") escape { _ -> () } }
-    resume(True)
+dyn handler MadeByNobody() -> Outputs {
+  with fs = FileSystem {
+    provide {
+      fn is_made(path) {
+        if !fs.exists(path) { fs.write_text(path, "") escape { _ -> () } }
+        True
+      }
+    }
   }
 }

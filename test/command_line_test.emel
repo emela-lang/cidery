@@ -42,22 +42,22 @@ impl Made: Artifact {
 
 ## A tool that writes to the path after `-o ` or `--out=`, and to nothing without one. It records its
 ## command line, with `OUT` for that path. With `lazy` it writes only the first time.
-handler Writer(lazy: Bool): Command {
-  init(lazy: Bool) { Self(lazy:) }
-
-  suspend fn run(request, resume) {
-    st <- State[List[String]]
-    fs <- FileSystem
-    if request.args != ["--version"] {
-      (before, out) = split([request.program, ..request.args].join(" "))
-      again = st.get() != []
-      st.update(|ran| ran.append(["#{before}OUT"]))
-      if out != "" && !(self.lazy && again) {
-        fs.write_text(out, "made") escape { _ -> panic("cannot write #{out}") }
+dyn handler Writer(lazy: Bool) -> Command {
+  with st = State[List[String]], fs = FileSystem {
+    provide {
+      fn run(request) {
+        if request.args != ["--version"] {
+          (before, out) = split([request.program, ..request.args].join(" "))
+          again = st.get() != []
+          st.update(|ran| ran.append(["#{before}OUT"]))
+          if out != "" && !(lazy && again) {
+            fs.write_text(out, "made") escape { _ -> panic("cannot write #{out}") }
+          }
+        }
+        nothing = Bytes.encode_utf8("")
+        Output(status: Exited(code: 0), stdout: nothing, stderr: nothing)
       }
     }
-    nothing = Bytes.encode_utf8("")
-    resume(Output(status: Exited(code: 0), stdout: nothing, stderr: nothing))
   }
 }
 
