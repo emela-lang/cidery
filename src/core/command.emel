@@ -207,12 +207,12 @@ effect ChildProcess {
 }
 
 ## Its release stops the program if it still runs.
-handler SystemChildProcess(child: Child): ChildProcess {
-  init(child: Child) { Self(child: child) }
+dyn handler SystemChildProcess(child: Child) -> ChildProcess {
+  provide {
+    fn child() { child }
 
-  release { host_stop(self.child) }
-
-  fn child() { self.child }
+    release { host_stop(child) }
+  }
 }
 
 ## Whether `text` holds U+0000, which neither an argument nor the environment of a process can.
@@ -253,7 +253,7 @@ fn check_request(request: Request) -> () fails CommandFailure {
   }
 }
 
-fn prepare(request: Request) -> Child uses { External, ProcessHost } {
+fn prepare(request: Request) -> Child uses { External, Io, ProcessHost } {
   child = host_prepare(request.program, request.inherit_env, request.max_output)
   request.args.each(|arg| host_add_arg(child, arg))
   request.dir match {
@@ -272,7 +272,7 @@ fn prepare(request: Request) -> Child uses { External, ProcessHost } {
 ## The result of a Child after `host_run`.
 fn collect(child: Child, request: Request) -> Output
   fails ProgramNotFound | OutputTooLarge | CommandFailure
-  uses { External, ProcessHost } {
+  uses { External, Io, ProcessHost } {
   program = request.program
   child_error(child) match {
     ""                -> ()
@@ -292,14 +292,13 @@ fn collect(child: Child, request: Request) -> Output
 ## have ended. The same happens before a SIGINT, SIGTERM or SIGHUP ends this process. The standard
 ## input of this process is not given to the program. Requires Async. Has no state.
 pub handler SystemCommand: Command {
-  suspend fn run(request, resume) {
+  fn run(request) {
     check_request(request)
-    output = with process = SystemChildProcess(prepare(request)) {
+    with process = SystemChildProcess(prepare(request)) {
       child = process.child()
       host_run(child, request.stdin)
       collect(child, request)
     }
-    resume(output)
   }
 }
 
@@ -320,11 +319,11 @@ pub type CommandScript(answers: List[(String, List[String], Output)], received: 
 ## })
 ## ```
 ##
-## `run` adds the request to `received` and resumes at once with the first answer whose program and
+## `run` adds the request to `received` and gives at once the first answer whose program and
 ## arguments are those of the request. A request without an answer is a defect. It never fails: for a
 ## test of a failure, write a handler that fails.
 pub handler TestCommand: Command {
-  suspend fn run(request, resume) {
+  fn run(request) {
     st <- State[CommandScript]
     script = st.get()
     st.set(CommandScript(received: script.received.append([request]), ..script))
@@ -332,7 +331,7 @@ pub handler TestCommand: Command {
       program == request.program && args == request.args
     })
     answer match {
-      Some((_, _, output)) -> resume(output)
+      Some((_, _, output)) -> output
       None -> {
         command = [request.program, ..request.args].join(" ")
         panic("TestCommand has no answer for `#{command}`")

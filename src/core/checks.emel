@@ -66,30 +66,28 @@ pub effect Group {
   fn name() -> String
 }
 
-handler InGroup(name: String): Group {
-  init(name: String) { Self(name:) }
-
-  fn name() { self.name }
+dyn handler InGroup(name: String) -> Group {
+  provide {
+    fn name() { name }
+  }
 }
 
 ## The queue has one value, the list of all lines: a queue with a line in each place could be full, and
 ## a failure would be lost. Taking the list and putting it back does not suspend.
-handler Recording(shown: Bool): Checks {
-  init(shown: Bool) { Self(shown:) }
+dyn handler Recording(shown: Bool) -> Checks {
+  with queue = Queue[List[Line]] {
+    provide {
+      fn record(line) { _ = queue.try_offer(queue.try_take().or([]).append([line])) }
 
-  fn record(line) {
-    queue <- Queue[List[Line]]
-    _ = queue.try_offer(queue.poll().or([]).append([line]))
+      fn ended(group) {
+        lines = queue.try_take().or([])
+        _ = queue.try_offer(lines)
+        lines.filter(|line| line.group == group)
+      }
+
+      fn shown() { shown }
+    }
   }
-
-  fn ended(group) {
-    queue <- Queue[List[Line]]
-    lines = queue.poll().or([])
-    _ = queue.try_offer(lines)
-    lines.filter(|line| line.group == group)
-  }
-
-  fn shown() { self.shown }
 }
 
 ## Runs `work`, and keeps its failure for the end, so that what comes after it runs too. It passes if
@@ -229,7 +227,7 @@ pub fn checks[A, E, R](
       Failure(cause) -> [outside("", Cause.to_string(cause))]
     }
     queue <- Queue[List[Line]]
-    queue.poll().or([]).append(failure)
+    queue.try_take().or([]).append(failure)
   }
   progress.checking(False)
   all_passed = lines != [] && lines.all(|line| line.outcome == Passed)

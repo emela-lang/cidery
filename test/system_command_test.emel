@@ -365,7 +365,7 @@ fn interrupt(root: String, script: String, ready: String) -> Int64
   uses { Async, Command, Clock } {
   cmd <- Command
   clock <- Clock
-  before = with tasks = Task.Group() {
+  before = with tasks = Task.Tasks() {
     tasks.start(|| cmd.run(sh(script).in_dir(root)))
     cmd.run(sh("while ! [ -e #{ready} ]; do sleep 0.01; done").in_dir(root))
     clock.now().to_unix_milliseconds()
@@ -438,13 +438,14 @@ effect Step {
   suspend fn step() -> Int fails ProgramNotFound | OutputTooLarge | CommandFailure
 }
 
-handler ShellStep(root: String): Step {
-  init(root: String) { Self(root:) }
-
-  suspend fn step(resume) {
-    cmd <- Command
-    out = cmd.run(sh("echo $$ > step.tmp; mv step.tmp step; exec sleep 100").in_dir(self.root))
-    resume(Bytes.size(out.stdout))
+dyn handler ShellStep(root: String) -> Step {
+  with cmd = Command {
+    provide {
+      fn step() {
+        out = cmd.run(sh("echo $$ > step.tmp; mv step.tmp step; exec sleep 100").in_dir(root))
+        Bytes.size(out.stdout)
+      }
+    }
   }
 }
 
@@ -454,7 +455,7 @@ fn interruption_through_another_handler() {
   with SystemCommand, SystemClock, ShellStep(root:) {
     cmd <- Command
     step <- Step
-    with tasks = Task.Group() {
+    with tasks = Task.Tasks() {
       tasks.start(|| step.step())
       cmd.run(sh("while ! [ -e step ]; do sleep 0.01; done").in_dir(root))
     }

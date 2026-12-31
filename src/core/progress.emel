@@ -66,89 +66,70 @@ pub enum Mark {
 ## Writes to standard error, with styles if it is a terminal. On a terminal, the steps that run now
 ## are below the log. The queue has one value, the board with those steps: taking it and putting it back
 ## does not suspend, so no other step sees it in between.
-pub handler ProgressToStderr(styled: Bool, live: Bool): Progress {
-  init() {
-    terminal <- Terminal
-    env <- Env
-    Self(
-      styled: Blush.wanted(terminal.stderr()),
-      live: terminal.stderr() && env.get("TERM") != Some("dumb"),
-    )
-  }
+pub dyn handler ProgressToStderr() -> Progress {
+  terminal <- Terminal
+  env <- Env
+  with_styles = Blush.wanted(terminal.stderr())
+  live = terminal.stderr() && env.get("TERM") != Some("dumb")
+  with queue = Queue[Board], err = Stderr, clock = Clock {
+    provide {
+      fn warnings(rendered) { err.print("#{if live { ERASE } else { "" }}#{rendered}") }
 
-  fn warnings(rendered) {
-    err <- Stderr
-    err.print("#{if self.live { ERASE } else { "" }}#{rendered}")
-  }
+      fn step(mark, what, from, step, about) {
+        board = queue.try_take().or(EMPTY)
+        _ = queue.try_offer(board)
+        if !board.checking {
+          text = styled(with_styles, || line(mark, what, from, step, about))
+          err.print("#{if live { ERASE } else { "" }}#{text}\n")
+        }
+      }
 
-  fn step(mark, what, from, step, about) {
-    queue <- Queue[Board]
-    board = queue.poll().or(EMPTY)
-    _ = queue.try_offer(board)
-    if !board.checking {
-      err <- Stderr
-      text = styled(self.styled, || line(mark, what, from, step, about))
-      err.print("#{if self.live { ERASE } else { "" }}#{text}\n")
-    }
-  }
+      fn result(mark, name, about) {
+        text = styled(with_styles, || result_line(mark, name, about))
+        err.print("#{if live { ERASE } else { "" }}#{text}\n")
+      }
 
-  fn result(mark, name, about) {
-    err <- Stderr
-    text = styled(self.styled, || result_line(mark, name, about))
-    err.print("#{if self.live { ERASE } else { "" }}#{text}\n")
-  }
+      fn checking(on) {
+        _ = queue.try_offer(Board(checking: on, ..queue.try_take().or(EMPTY)))
+      }
 
-  fn checking(on) {
-    queue <- Queue[Board]
-    _ = queue.try_offer(Board(checking: on, ..queue.poll().or(EMPTY)))
-  }
+      fn live() { live }
 
-  fn live() { self.live }
+      fn begin(job) {
+        board = queue.try_take().or(EMPTY)
+        _ = queue.try_offer(Board(jobs: board.jobs.append([job]), ..board))
+      }
 
-  fn begin(job) {
-    queue <- Queue[Board]
-    board = queue.poll().or(EMPTY)
-    _ = queue.try_offer(Board(jobs: board.jobs.append([job]), ..board))
-  }
+      fn end(job) {
+        board = queue.try_take().or(EMPTY)
+        _ = queue.try_offer(Board(jobs: without(board.jobs, job), ..board))
+        err.print(ERASE)
+      }
 
-  fn end(job) {
-    queue <- Queue[Board]
-    board = queue.poll().or(EMPTY)
-    _ = queue.try_offer(Board(jobs: without(board.jobs, job), ..board))
-    err <- Stderr
-    err.print(ERASE)
-  }
+      fn redraw() {
+        now = clock.now()
+        board = queue.try_take().or(EMPTY)
+        _ = queue.try_offer(board)
+        jobs = board.jobs.filter(|job| job.is_check == board.checking)
+        err.print(
+          Live.draw(
+            jobs.map(|job| {
+              ms = Duration.to_milliseconds(Instant.since(now, job.start))
+              mark = Working(frame: Live.spinner(ms))
+              styled(with_styles, || {
+                if job.is_check {
+                  about = if job.step == "" { seconds(ms) } else { "#{job.step}  #{seconds(ms)}" }
+                  result_line(mark, job.what, about)
+                } else {
+                  line(mark, job.what, job.from, job.step, seconds(ms))
+                }
+              })
+            }),
+          ),
+        )
+      }
 
-  fn redraw() {
-    clock <- Clock
-    err <- Stderr
-    now = clock.now()
-    queue <- Queue[Board]
-    board = queue.poll().or(EMPTY)
-    _ = queue.try_offer(board)
-    jobs = board.jobs.filter(|job| job.is_check == board.checking)
-    err.print(
-      Live.draw(
-        jobs.map(|job| {
-          ms = Duration.to_milliseconds(Instant.since(now, job.start))
-          mark = Working(frame: Live.spinner(ms))
-          styled(self.styled, || {
-            if job.is_check {
-              about = if job.step == "" { seconds(ms) } else { "#{job.step}  #{seconds(ms)}" }
-              result_line(mark, job.what, about)
-            } else {
-              line(mark, job.what, job.from, job.step, seconds(ms))
-            }
-          })
-        }),
-      ),
-    )
-  }
-
-  fn clear() {
-    if self.live {
-      err <- Stderr
-      err.print(ERASE)
+      fn clear() { if live { err.print(ERASE) } }
     }
   }
 }
@@ -204,7 +185,7 @@ fn shown[A, E, R](job: Job, work: fn() -> A fails E uses { R }) -> A
   uses { Async, Clock, Progress, R } {
   progress <- Progress
   if progress.live() {
-    with Shown(job:), tasks = Task.Group() {
+    with Shown(job:), tasks = Task.Tasks() {
       _ = tasks.start(spin)
       work()
     }
@@ -227,19 +208,15 @@ effect Row {
   fn job() -> Job
 }
 
-handler Shown(job: Job): Row {
-  init(job: Job) {
-    progress <- Progress
+dyn handler Shown(job: Job) -> Row {
+  with progress = Progress {
     progress.begin(job)
-    Self(job:)
-  }
+    provide {
+      fn job() { job }
 
-  release {
-    progress <- Progress
-    progress.end(self.job)
+      release { progress.end(job) }
+    }
   }
-
-  fn job() { self.job }
 }
 
 ## `jobs` without the first one that is `job`: two steps may look the same.

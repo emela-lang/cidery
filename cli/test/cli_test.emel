@@ -94,7 +94,7 @@ fn builds_with(next: Option[String], change: fn() -> () uses { FileSystem }) -> 
   ]
   seen = observe([], files, answers, || {
     (_, count) = State.run(0, || {
-      with Counted {
+      with Counted() {
         building = || {
           err <- Stderr
           err.print("building")
@@ -115,13 +115,14 @@ fn builds_with(next: Option[String], change: fn() -> () uses { FileSystem }) -> 
 }
 
 ## Counts what is written to standard error.
-handler Counted: Stderr {
-  fn print(_text) {
-    count <- State[Int]
-    count.update(|n| n + 1)
-  }
+dyn handler Counted() -> Stderr {
+  with count = State[Int] {
+    provide {
+      fn print(_text) { count.update(|n| n + 1) }
 
-  fn print_line(_text) { () }
+      fn print_line(_text) { () }
+    }
+  }
 }
 
 fn write(path: String) -> () uses { FileSystem } {
