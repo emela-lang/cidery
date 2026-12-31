@@ -198,7 +198,7 @@ call the C and JS that it has of its own, such as to ask whether the output is a
 [pome]
 name = "example.com/my-app/build"
 version = "0.1.0"
-emela = "0.29.3"
+emela = "0.30.0"
 
 [dependencies]
 "github.com/emela-lang/cidery" = "v0.1.0"
