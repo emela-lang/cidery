@@ -1,0 +1,16 @@
+[pome]
+name = "github.com/emela-lang/cidery/presses/typescript"
+version = "0.1.0"
+module = "CideryTypescript"
+emela = "0.29.3"
+license = "MIT"
+targets = ["js", "native"]
+
+[dependencies]
+"github.com/emela-lang/cidery" = "v0.1.0"
+
+[replace]
+"github.com/emela-lang/cidery" = { path = "../.." }
+
+[external]
+allow = ["github.com/emela-lang/cidery"]

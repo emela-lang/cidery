@@ -1,0 +1,559 @@
+# TypeScript, for Cidery: the steps that make JS out of it, each with another compiler.
+#
+# Every compiler takes a TsProject and gives JsFiles with the same layout, so one replaces another. They
+# start in the directory of the project, where they look for their configuration.
+
+import Std.Dynamic
+import Std.FileSystem.{FileSystem}
+import Std.Json
+import Std.Path
+
+import Cidery.Core.Artifacts.{Artifact, JsModule}
+import Cidery.Core.Command
+import Cidery.Core.Command.{Request}
+import Cidery.Core.Generated.{Generated}
+import Cidery.Core.Options.{Contents, Directory, NO_OPTIONS, Options, Reading, Variable}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Tool
+import Cidery.Core.Workspace
+import Cidery.Core.Workspace.{File, StepFailed, Workspace, files_under}
+
+# ---- What goes from one step to the next ----
+
+## A project of TypeScript: a directory whose sources are in `source`. Only `ts_project` makes one.
+pub opaque type TsProject(file: File, source: String, tsconfig: String)
+
+impl TsProject: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+## The JS that a compiler made: a directory with a file for each source. `entry` takes a module out of it,
+## and `generated` all the files.
+pub opaque type JsFiles(file: File)
+
+impl JsFiles: Artifact {
+  fn file(artifact) { artifact.file }
+}
+
+## `source` is the directory of the sources, and `tsconfig` the file that `tsc` takes. Both are relative
+## to the project.
+pub type ProjectOptions(source: String, tsconfig: String)
+
+pub const PROJECT_OPTIONS: ProjectOptions = ProjectOptions(source: "src", tsconfig: "tsconfig.json")
+
+## `args` are added at the end of the command line. A path in them is relative to the project.
+##
+## `reads` is what the compiler reads besides the sources, the tsconfig and the package.json: the file
+## that locks the packages, the files that the tsconfig extends, a configuration of the compiler. Nothing
+## tells which, so without files in it the step always runs, and so do the ones after it. A path in it is
+## relative to the working directory.
+##
+## `program` is another one than the usual. A name is looked up in the `node_modules` of the project
+## before PATH, and a path is relative to the project.
+pub type TsOptions(program: Option[String], args: List[String], reads: List[Reading])
+
+pub const TS_OPTIONS: TsOptions = TsOptions(program: None, args: [], reads: [])
+
+# ---- Where a pipeline starts, and what it takes out of JsFiles ----
+
+## The project in the directory `path`, which is the working directory or below it, with its sources in
+## `src`.
+pub fn ts_project(path: String) -> TsProject
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ts_project_with(path, PROJECT_OPTIONS)
+}
+
+pub fn ts_project_with(path: String, options: ProjectOptions) -> TsProject
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  runner <- Runner
+  ws <- Workspace
+  ProjectOptions(source:, tsconfig:) = options
+  file = ws.file(path)
+  root = ws.locate(file)
+  if leaves(root) {
+    fail StepFailed(
+      step: STEP,
+      message: "`#{path}` is not below the working directory: start the pipeline from a directory above it",
+    )
+  }
+  if leaves(source) {
+    fail StepFailed(step: STEP, message: "the sources `#{source}` are not below `#{path}`")
+  }
+  below = parts(source).join("/")
+  if !files_under(Path.join(root, below)).any(is_typescript) {
+    fail StepFailed(
+      step: STEP,
+      message: "`#{path}` has no TypeScript in `#{source}`: name another directory in ProjectOptions",
+    )
+  }
+  runner.start(file)
+  TsProject(file:, source: below, tsconfig:)
+}
+
+## The module `name` of `files`, such as `main.js` for `src/main.ts`, for a bundler or a JS host.
+pub fn entry(files: JsFiles, name: String) -> JsModule
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  names = names(files)
+  if !names.any(|made| made == name) {
+    there = names.filter(|made| [".js", ".mjs", ".cjs", ".jsx"].any(|end| made.ends_with(end)))
+    fail StepFailed(
+      step: STEP,
+      message: "no `#{name}` was made: there is #{if there == [] { "no JS" } else { there.join(", ") }}",
+    )
+  }
+  id = Workspace.own_id(files.file).map(|id| Workspace.digest([id, name]))
+  file = ws.made(Path.join(ws.locate(files.file), name), id)
+  in_plan(files.file, name, file)
+  JsModule(file:, needs: [])
+}
+
+## All of `files`, for `write_to` of Cidery.Core.Generated, such as for the `dist` of a package.
+pub fn generated(files: JsFiles) -> Generated
+  fails StepFailed
+  uses { FileSystem, Workspace } {
+  names = names(files)
+  # `write_to` would take the ones of the last time away.
+  if names == [] { fail StepFailed(step: STEP, message: "no file was made") }
+  Generated(dir: files.file, names:)
+}
+
+## The source `name` itself, such as `main.ts`, without a compiler before it. For a bundler or a host that
+## reads TypeScript: `rolldown`, `esbuild`, `bun_build`, `bun`, `deno`, and `node` from 22.18.
+pub fn ts_module(project: TsProject, name: String) -> JsModule
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  path = ws.locate(project.file) |> Path.join(project.source) |> Path.join(name)
+  if !fs.exists(path) { fail StepFailed(step: STEP, message: "there is no `#{path}`") }
+  file = ws.file(path)
+  in_plan(project.file, name, file)
+  JsModule(file:, needs: [])
+}
+
+## Shows in a plan that `file` is in `from`, so that the steps after it are in the same tree. A run has
+## nothing to tell: no work is done.
+fn in_plan(from: File, name: String, file: File) -> () uses { Runner } {
+  runner <- Runner
+  if runner.planning() { runner.did(STEP, from, name, Some(file), "") }
+}
+
+# ---- Compilers that look at the types ----
+
+## Compiles `project` with `tsc`. An error of the types is a failure.
+pub fn tsc(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  tsc_with(project, TS_OPTIONS)
+}
+
+pub fn tsc_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  typed("tsc", project, options)
+}
+
+## `tsc` with `tsgo`, the preview of the compiler in Go (@typescript/native-preview).
+pub fn tsgo(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  tsgo_with(project, TS_OPTIONS)
+}
+
+pub fn tsgo_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  typed("tsgo", project, options)
+}
+
+## Looks for errors of the types with `tsc`, and makes nothing. The compilers below do not look.
+pub fn ts_check(project: TsProject) -> ()
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  ts_check_with(project, TS_OPTIONS)
+}
+
+## `reads` of `options` is not used: it always runs.
+pub fn ts_check_with(project: TsProject, options: TsOptions) -> ()
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  runner <- Runner
+  # `--composite false`, because a composite project cannot do without its output.
+  args = ["-p", project.tsconfig, "--pretty", "false", "--noEmit", "--composite", "false"]
+  request = request(project, options.program.or("tsc"), args.append(options.args))
+  runner.build("tsc", request, project.file)
+  runner.did("tsc", project.file, "no type errors", None, "")
+}
+
+fn typed(name: String, project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  compiled_by(project, name, options, FromSource, |place| {
+    List.flatten(
+      [
+        ["-p", project.tsconfig, "--rootDir", place.source, "--outDir", place.out],
+        ["--pretty", "false"],
+        TSC_OUTPUT,
+      ],
+    )
+  })
+}
+
+## What a tsconfig may say that would leave files out of the output, or put them elsewhere. An incremental
+## build leaves out what it made before, and `out` is empty each time.
+const TSC_OUTPUT: List[String] = [
+  "--noEmit",
+  "false",
+  "--emitDeclarationOnly",
+  "false",
+  "--composite",
+  "false",
+  "--incremental",
+  "false",
+  "--declarationDir",
+  "null",
+]
+
+# ---- Compilers that only take the types away ----
+
+## Compiles `project` with `swc` of @swc/cli. Without a `.swcrc`, for ES2022, and `./a.ts` in an import
+## becomes `./a.js`.
+pub fn swc(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  swc_with(project, TS_OPTIONS)
+}
+
+pub fn swc_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  # `-C` would win over what the file says.
+  usual = if has_one(project, [".swcrc"]) {
+    []
+  } else {
+    [
+      "-C",
+      "jsc.parser.syntax=typescript",
+      "-C",
+      "jsc.target=es2022",
+      "-C",
+      "jsc.rewriteRelativeImportExtensions=true",
+    ]
+  }
+  # `--strip-leading-paths` takes away only the first directory of `lib/src`, so the layout is the whole
+  # path.
+  compiled_by(project, "swc", options, FromProject, |place| {
+    [place.source, "-d", place.out, "--ignore", "**/*.d.ts", "--quiet", ..usual]
+  })
+}
+
+## Compiles `project` with `babel` of @babel/cli. Without a configuration of Babel in the project, with
+## @babel/preset-typescript.
+pub fn babel(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  babel_with(project, TS_OPTIONS)
+}
+
+pub fn babel_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  only_plain("babel", project)
+  usual = if has_one(project, BABEL_CONFIGS) {
+    []
+  } else {
+    ["--presets", "@babel/preset-typescript"]
+  }
+  compiled_by(project, "babel", options, FromSource, |place| {
+    List.flatten(
+      [
+        [place.source, "--out-dir", place.out, "--extensions", ".ts,.tsx,.js,.jsx"],
+        ["--ignore", "**/*.d.ts", "--quiet"],
+        usual,
+      ],
+    )
+  })
+}
+
+## Where Babel looks for its configuration.
+const BABEL_CONFIGS: List[String] = [
+  ".babelrc",
+  ..["babel.config", ".babelrc"].flat_map(|name| {
+    ["json", "js", "cjs", "mjs", "ts", "cts", "mts"].map(|end| "#{name}.#{end}")
+  }),
+]
+
+## Compiles `project` with `sucrase`. For JSX, add `["--transforms", "typescript,jsx"]` to `args`.
+pub fn sucrase(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  sucrase_with(project, TS_OPTIONS)
+}
+
+pub fn sucrase_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  only_plain("sucrase", project)
+  compiled_by(project, "sucrase", options, FromSource, |place| {
+    [
+      place.source,
+      "-d",
+      place.out,
+      "--quiet",
+      "--disable-es-transforms",
+      "--transforms",
+      "typescript",
+    ]
+  })
+}
+
+## Compiles each file of `project` with `esbuild`, and bundles nothing: `esbuild` of CideryJs.Bundler does.
+pub fn esbuild_transpile(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  esbuild_transpile_with(project, TS_OPTIONS)
+}
+
+pub fn esbuild_transpile_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  only_plain("esbuild", project)
+  compiled_by(project, "esbuild", options, FromSource, |place| {
+    place.files.append(
+      ["--outbase=#{place.source}", "--outdir=#{place.out}", "--log-level=warning"],
+    )
+  })
+}
+
+## Compiles each file of `project` with `bun build --no-bundle`.
+pub fn bun_transpile(project: TsProject) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  bun_transpile_with(project, TS_OPTIONS)
+}
+
+pub fn bun_transpile_with(project: TsProject, options: TsOptions) -> JsFiles
+  fails StepFailed
+  uses { FileSystem, Runner, Workspace } {
+  only_plain("bun", project)
+  compiled_by(project, "bun", options, FromSource, |place| {
+    ["build", "--no-bundle", ..place.files].append(["--root", place.source, "--outdir", place.out])
+  })
+}
+
+# ---- For another compiler ----
+
+## What a compiler is told. `source` is the directory of the sources, `files` are those in it that become
+## JS, and `out` is the directory to write to. All are relative to the project.
+pub type Place(source: String, files: List[String], out: String)
+
+## Where a compiler puts the JS of `src/a.ts` in `out`.
+pub enum Layout {
+  ## `a.js`
+  FromSource
+  ## `src/a.js`
+  FromProject
+}
+
+## For another compiler: runs `name`, or the program of `options`, with `args` in the directory of
+## `project`.
+pub fn compiled_by(
+  project: TsProject,
+  name: String,
+  options: TsOptions,
+  layout: Layout,
+  args: fn(Place) -> List[String],
+) -> JsFiles fails StepFailed uses { FileSystem, Runner, Workspace } {
+  ws <- Workspace
+  runner <- Runner
+  TsProject(file:, source:, tsconfig:) = project
+  root = ws.locate(file)
+  program = options.program.or(name)
+  dir = ws.output(name, [program, root, source, tsconfig, ..options.args])
+  out = Path.join(dir, "js")
+  files = files_under(Path.join(root, source)).filter(is_source).map(|name| "#{source}/#{name}")
+  place = Place(source:, files:, out: from(root, out))
+  request = request(project, program, args(place).append(options.args))
+  at_home(root, dir)
+  made = runner.make_directory(
+    name,
+    request,
+    [known(project)],
+    reading(root, project, options),
+    out,
+  )
+  layout match {
+    FromSource -> JsFiles(file: made)
+    FromProject -> {
+      below = ws.made(Path.join(out, source), Workspace.own_id(made))
+      in_plan(made, source, below)
+      JsFiles(file: below)
+    }
+  }
+}
+
+## The project as an input. What is in it is in `reading`.
+fn known(project: TsProject) -> File uses { Workspace } {
+  ws <- Workspace
+  ws.made(ws.locate(project.file), Some("what it reads is in the options"))
+}
+
+## The environment variables that the compilers read, or the Node.js that runs them.
+const VARIABLES: List[Reading] = [
+  "NODE_ENV",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "BABEL_ENV",
+  "SWC_ENV",
+].map(|name| Variable(name:))
+
+fn reading(root: String, project: TsProject, options: TsOptions) -> Options uses { FileSystem } {
+  fs <- FileSystem
+  named = options.reads.any(|reading| {
+    reading match {
+      Variable(..) -> False
+      _            -> True
+    }
+  })
+  own = [project.tsconfig, "package.json"].map(|name| Path.join(root, name)).filter(
+    |path| fs.exists(path),
+  ).map(|path| Contents(path:))
+  reads = List.flatten(
+    [VARIABLES, [Directory(path: Path.join(root, project.source))], own, options.reads],
+  )
+  Options(args: options.args, reads:, unknown: !named, ..NO_OPTIONS)
+}
+
+fn request(project: TsProject, program: String, args: List[String]) -> Request
+  uses { FileSystem, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  root = ws.locate(project.file)
+  local = "node_modules/.bin/#{program}"
+  is_local = !program.contains("/") && fs.exists(Path.join(root, local))
+  # A path is looked up from the directory that the program runs in.
+  Command.new(if is_local { "./#{local}" } else { program }, args) |> Command.in_dir(root)
+}
+
+## Makes the output in `dir` run as if it was in the project at `root`: with its kind of modules, and with
+## its packages, which are not above `dir` when the project is not the working directory.
+fn at_home(root: String, dir: String) -> ()
+  fails StepFailed
+  uses { FileSystem, Runner } {
+  fs <- FileSystem
+  runner <- Runner
+  text = (|| Some(fs.read_text(Path.join(root, "package.json"))))() escape { _ -> None }
+  text.map(|text| {
+    fs.write_text(Path.join(dir, "package.json"), kind(text)) escape {
+      _ -> fail StepFailed(step: STEP, message: "cannot write in `#{dir}`")
+    }
+  })
+  packages = Path.join(root, "node_modules")
+  link = Path.join(dir, "node_modules")
+  if parts(root) != [] && fs.exists(packages) && !fs.exists(link) {
+    request = Command.new("ln", ["-sfn", from(dir, packages), link])
+    Tool.expect(STEP, runner.ask(STEP, request, None))
+  }
+}
+
+## A package.json with only the `type` of `text`.
+fn kind(text: String) -> String {
+  found = (|| Some(Dynamic.field(Json.parse(text), "type", Dynamic.string)))() escape { _ -> None }
+  found match {
+    Some("module")   -> "{\"type\":\"module\"}\n"
+    Some("commonjs") -> "{\"type\":\"commonjs\"}\n"
+    _                -> "{}\n"
+  }
+}
+
+# ---- Files ----
+
+const STEP: String = "typescript"
+
+## The names of `files`, without the packages that `with_module` of CideryJs puts there.
+fn names(files: JsFiles) -> List[String] uses { FileSystem, Workspace } {
+  ws <- Workspace
+  files_under(ws.locate(files.file)).filter(
+    |name| !name.split("/").any(|part| {
+      part == "node_modules"
+    }),
+  )
+}
+
+fn has_one(project: TsProject, names: List[String]) -> Bool uses { FileSystem, Workspace } {
+  ws <- Workspace
+  fs <- FileSystem
+  names.any(|name| fs.exists(Path.join(ws.locate(project.file), name)))
+}
+
+## Fails if `project` has a `.mts` or a `.cts`, for a tool that makes a `.js` of it, or nothing. An import of
+## the `.mjs` would find no file.
+fn only_plain(step: String, project: TsProject) -> ()
+  fails StepFailed
+  uses { FileSystem, Workspace } {
+  ws <- Workspace
+  files = files_under(Path.join(ws.locate(project.file), project.source))
+  files.find(|name| is_source(name) && [".mts", ".cts"].any(|end| name.ends_with(end))) match {
+    None -> ()
+    Some(name) -> fail StepFailed(
+      step:,
+      message: "it makes no .mjs or .cjs of `#{project.source}/#{name}`: use tsc or swc",
+    )
+  }
+}
+
+fn is_declaration(name: String) -> Bool {
+  [".d.ts", ".d.mts", ".d.cts"].any(|end| name.ends_with(end))
+}
+
+fn is_typescript(name: String) -> Bool {
+  !is_declaration(name) && [".ts", ".tsx", ".mts", ".cts"].any(|end| name.ends_with(end))
+}
+
+## Whether a compiler makes JS of the file `name`.
+fn is_source(name: String) -> Bool {
+  is_typescript(name) || [".js", ".jsx", ".mjs", ".cjs"].any(|end| name.ends_with(end))
+}
+
+fn parts(path: String) -> List[String] {
+  path.split("/").filter(|part| part != "." && part != "")
+}
+
+## Whether `path` is not below the directory that it is relative to.
+fn leaves(path: String) -> Bool {
+  path.starts_with("/") || parts(path).any(|part| part == "..")
+}
+
+## `path` as it is written in the directory `dir`, which is below the working directory. `path` is
+## relative to the working directory as well, or absolute.
+fn from(dir: String, path: String) -> String {
+  if path.starts_with("/") {
+    path
+  } else {
+    parts(dir).map(|_| "..").append(parts(path)).join("/")
+  }
+}
+
+@test
+fn a_path_is_written_from_the_project() {
+  assert from("./app/web", "./.cidery/x/js") == "../../.cidery/x/js"
+  assert from("./.", "./.cidery/x/js") == ".cidery/x/js"
+  assert from("./app", "/x/js") == "/x/js"
+}
+
+@test
+fn declarations_are_no_sources() {
+  assert ["a.ts", "a.tsx", "a.mts", "a.cts", "a.js"].all(is_source)
+  assert !["a.d.ts", "a.d.mts", "a.d.cts", "a.json"].any(is_source)
+}
+
+@test
+fn only_the_kind_of_modules_is_taken() {
+  assert kind("{\"name\":\"a\",\"type\":\"module\"}") == "{\"type\":\"module\"}\n"
+  assert kind("{\"name\":\"a\"}") == "{}\n"
+  assert kind("no json") == "{}\n"
+}
