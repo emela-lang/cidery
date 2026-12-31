@@ -91,10 +91,16 @@ fn what_is_written_after_a_mark_is_told() {
     machine <- Machine
     clock <- Clock
     mark = "target/machine/mark"
+    # On native, a sleep is shorter by the time that the program ran before it (emela-lang/emela#1799).
+    # The one of 1 ms takes that, so that the next one waits as long as it says.
+    pause = || {
+      clock.sleep(1)
+      clock.sleep(20)
+    }
     write("target/machine/before", "1")
-    clock.sleep(20)
+    pause()
     write(mark, "")
-    clock.sleep(20)
+    pause()
     write("target/machine/after", "1")
     assert !machine.written_since("target/machine/before", mark)
     assert machine.written_since("target/machine/after", mark)

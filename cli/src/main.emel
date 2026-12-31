@@ -27,7 +27,7 @@ pub enum Action {
 }
   derive Eq, Show
 
-const VERSION: String = "0.1.0"
+const VERSION: String = "0.2.0"
 
 const USAGE: String = """
   Usage:

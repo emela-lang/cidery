@@ -26,7 +26,7 @@ fn the_command_line() {
   assert parse(["--nope"]) == Wrong("unknown flag `--nope`")
 }
 
-const MANIFEST: String = "[dependencies]\n\"github.com/emela-lang/cidery\" = \"v0.1.0\"\n"
+const MANIFEST: String = "[dependencies]\n\"github.com/emela-lang/cidery\" = \"v0.2.0\"\n"
 
 fn found(files: List[(String, String)]) -> String {
   observe([], files, [], || {
