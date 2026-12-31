@@ -1,0 +1,209 @@
+import Std.FileSystem.{FileSystem}
+import Std.Path
+
+import Cidery.Core.Artifacts.{Artifact}
+import Cidery.Core.Options.{Contents, Reading, Variable}
+import Cidery.Core.Runner.{Runner}
+import Cidery.Core.Testing.{Seen, exited, observe}
+import Cidery.Core.Workspace
+import Cidery.Core.Workspace.{StepFailed, Workspace}
+
+import Lib.{
+  JsFiles,
+  PROJECT_OPTIONS,
+  ProjectOptions,
+  TS_OPTIONS,
+  TsOptions,
+  TsProject,
+  babel,
+  bun_transpile,
+  entry,
+  esbuild_transpile,
+  generated,
+  sucrase,
+  swc,
+  ts_check,
+  ts_module,
+  ts_project,
+  ts_project_with,
+  tsc,
+  tsc_with,
+  tsgo,
+}
+
+const FILES: List[(String, String)] = [
+  ("./app/tsconfig.json", "{}"),
+  ("./app/src/main.ts", "1"),
+  ("./app/src/lib/a.tsx", ""),
+  ("./app/src/types.d.ts", ""),
+]
+
+## Runs `step` on the project `app`. The result is where the JS is, or the failure.
+fn with_files(
+  files: List[(String, String)],
+  step: fn(TsProject) -> JsFiles fails StepFailed uses { FileSystem, Runner, Workspace },
+) -> Seen {
+  observe([], files, [], || {
+    ws <- Workspace
+    (|| ws.locate(Artifact.file(step(ts_project("app")))))() escape {
+      StepFailed(step:, message:) -> "#{step}: #{message}"
+    }
+  })
+}
+
+## The one command line of `step`, with `OUT` in place of the directory that it writes to.
+fn command(
+  more: List[(String, String)],
+  step: fn(TsProject) -> JsFiles fails StepFailed uses { FileSystem, Runner, Workspace },
+) -> String {
+  seen = with_files(FILES.append(more), step)
+  dir = seen.result.split("/js").take(1).join("").split("./").drop(1).join("./")
+  seen.commands.filter(|command| !command.contains("--version")).join("\n")
+    |> String.split("../#{dir}/js")
+    |> List.join("OUT")
+}
+
+@test
+fn tsc_writes_all_of_its_output_to_the_workspace() {
+  place = "-p tsconfig.json --rootDir src --outDir OUT --pretty false"
+  output = "--noEmit false --emitDeclarationOnly false --composite false --incremental false"
+  assert command([], tsc) == "tsc #{place} #{output} --declarationDir null"
+  assert command([], tsgo) == "tsgo #{place} #{output} --declarationDir null"
+}
+
+@test
+fn the_compilers_are_started_with_their_arguments() {
+  files = "src/lib/a.tsx src/main.ts"
+  assert command([], esbuild_transpile)
+    == "esbuild #{files} --outbase=src --outdir=OUT --log-level=warning"
+  assert command([], bun_transpile) == "bun build --no-bundle #{files} --root src --outdir OUT"
+  assert command([], sucrase)
+    == "sucrase src -d OUT --quiet --disable-es-transforms --transforms typescript"
+}
+
+@test
+fn a_configuration_takes_the_place_of_the_usual_options() {
+  usual = "-C jsc.parser.syntax=typescript -C jsc.target=es2022 -C jsc.rewriteRelativeImportExtensions=true"
+  assert command([], swc) == "swc src -d OUT --ignore **/*.d.ts --quiet #{usual}"
+  assert command([("./app/.swcrc", "{}")], swc) == "swc src -d OUT --ignore **/*.d.ts --quiet"
+  line = "babel src --out-dir OUT --extensions .ts,.tsx,.js,.jsx --ignore **/*.d.ts --quiet"
+  assert command([], babel) == "#{line} --presets @babel/preset-typescript"
+  assert command([("./app/babel.config.json", "{}")], babel) == line
+}
+
+@test
+fn every_compiler_gives_the_same_layout() {
+  assert with_files(FILES, tsc).result.ends_with("/js")
+  # swc puts the path from the project below it.
+  assert with_files(FILES, swc).result.ends_with("/js/src")
+}
+
+@test
+fn the_compiler_and_the_packages_of_the_project_are_used() {
+  bin = ("./app/node_modules/.bin/tsc", "")
+  lines = command([bin], tsc).split("\n")
+  assert lines.length() == 2
+  assert lines.any(|line| line.starts_with("ln -sfn ../../app/node_modules ./out/tsc-"))
+  assert lines.any(|line| line.starts_with("./node_modules/.bin/tsc -p "))
+}
+
+@test
+fn a_tool_that_makes_js_of_mts_is_refused() {
+  mts = FILES.append([("./app/src/m.mts", "")])
+  [esbuild_transpile, bun_transpile, babel, sucrase].each(|step| {
+    seen = with_files(mts, step)
+    assert seen.commands == []
+    assert seen.result.contains("it makes no .mjs or .cjs of `src/m.mts`")
+  })
+  assert with_files(mts, tsc).result.ends_with("/js")
+}
+
+## Compiles twice, and tells whether the module has an id. Between that, the source changes if `change`.
+fn twice(args: List[String], reads: List[Reading], change: Bool) -> Seen {
+  observe(args, FILES.append([("lock", "1")]), [], || {
+    ws <- Workspace
+    fs <- FileSystem
+    (|| {
+      once = || ts_project("app") |> tsc_with(TsOptions(reads:, ..TS_OPTIONS))
+      path = ws.locate(Artifact.file(once()))
+      if change { fs.write_text("./app/src/main.ts", "2") escape { _ -> panic("cannot write") } }
+      files = once()
+      # What tsc would have made.
+      fs.write_text(Path.join(path, "main.js"), "") escape { _ -> panic("cannot write") }
+      module = files |> entry("main.js")
+      if Workspace.own_id(module.file) == None { "unknown" } else { "known" }
+    })() escape { StepFailed(step:, message:) -> "#{step}: #{message}" }
+  })
+}
+
+fn compiled(seen: Seen) -> Int {
+  seen.commands.filter(|command| command.contains("--outDir")).length()
+}
+
+@test
+fn it_always_runs_until_reads_has_a_file() {
+  assert compiled(twice([], [], False)) == 2 && twice([], [], False).result == "unknown"
+  variable = [Variable("MODE")]
+  assert compiled(twice([], variable, False)) == 2
+  lock = [Contents("lock")]
+  assert compiled(twice([], lock, False)) == 1 && twice([], lock, False).result == "known"
+  assert compiled(twice([], lock, True)) == 2
+}
+
+@test
+fn a_plan_compiles_for_the_steps_after_it() {
+  seen = twice(["plan"], [Contents("lock")], False)
+  assert compiled(seen) == 1
+  assert seen.result == "known"
+  # The module is in the tree, below what tsc made.
+  assert seen.printed.contains("└─ ✓ main.js")
+}
+
+@test
+fn what_is_wrong_is_the_failure() {
+  seen = observe([], FILES, [("tsc", exited(2, "src/main.ts(1,1): error TS1\n", ""))], || {
+    (|| {
+      ts_check(ts_project("app"))
+      ""
+    })() escape { StepFailed(step:, message:) -> "#{step}: #{message}" }
+  })
+  assert seen.result == "tsc: src/main.ts(1,1): error TS1"
+  assert seen.commands == ["tsc -p tsconfig.json --pretty false --noEmit --composite false"]
+  assert with_files([("./app/src/a.d.ts", "")], tsc).result.contains("has no TypeScript in `src`")
+}
+
+fn started(path: String, source: String, name: String) -> String {
+  files = FILES.append([("../b/src/a.ts", "")])
+  observe([], files, [], || {
+    ws <- Workspace
+    (|| {
+      options = ProjectOptions(source:, ..PROJECT_OPTIONS)
+      ws.locate((ts_project_with(path, options) |> ts_module(name)).file)
+    })() escape { StepFailed(message:, ..) -> message }
+  }).result
+}
+
+@test
+fn a_source_is_a_module_for_what_reads_typescript() {
+  assert started("app", "src", "main.ts") == "./app/src/main.ts"
+  assert started("app", "./src/lib/", "a.tsx") == "./app/src/lib/a.tsx"
+  assert started("app", "src", "b.ts").contains("there is no")
+  assert started("../b", "src", "a.ts").contains("is not below the working directory")
+  assert started("app", "../src", "a.ts").contains("are not below `app`")
+}
+
+@test
+fn a_file_that_was_not_made_is_named() {
+  assert with_files(FILES, |project| {
+    files = tsc(project)
+    _ = entry(files, "main.js")
+    files
+  }).result
+    == "typescript: no `main.js` was made: there is no JS"
+  assert with_files(FILES, |project| {
+    files = tsc(project)
+    _ = generated(files)
+    files
+  }).result
+    == "typescript: no file was made"
+}

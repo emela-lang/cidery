@@ -1,0 +1,13 @@
+# The `dist` of a package: `tsc` looks at the types, while esbuild compiles each file.
+
+import Cidery.Core.Generated.{write_to}
+import Cidery.Core.Local.{Local}
+import CideryTypescript.{esbuild_transpile, generated, ts_check, ts_project}
+
+fn main() {
+  with Local() {
+    app = ts_project("app")
+    ts_check(app)
+    app |> esbuild_transpile |> generated |> write_to("app/dist")
+  }
+}

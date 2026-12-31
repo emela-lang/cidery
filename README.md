@@ -74,6 +74,7 @@ pipelines next to Cidery:
 | | `CideryJs.Host` | `node`, `bun`, `deno` |
 | | `CideryJs.Modules` | `js_file`, `with_module` |
 | [`presses/protobuf`](presses/protobuf) | `CideryProtobuf` | `proto_module`, `buf_emela`, `buf` |
+| [`presses/typescript`](presses/typescript) | `CideryTypescript` | `ts_project`, `ts_check`, `tsc`, `tsgo`, `swc`, `babel`, `sucrase`, `esbuild_transpile`, `bun_transpile`, `entry`, `generated`, `ts_module` |
 | [`presses/vite`](presses/vite) | `CideryVite` | `vite_project`, `vite_build` |
 | [`presses/cloudflare`](presses/cloudflare) | `CideryCloudflare` | `worker_build`, `site_build`, `deploy`, and `worker_preview`, `site_preview`, `deploy_preview` |
 | [cidery-mbt](https://github.com/Allianaab2m/cidery-mbt) | `CideryMbt` | `moonbit_module`, `moonbit_js` |

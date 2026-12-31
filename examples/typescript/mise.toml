@@ -1,0 +1,5 @@
+[tools]
+node = "24.11.1"
+"npm:typescript" = "7.1.2"
+"npm:esbuild" = "0.28.2"
+"npm:rolldown" = "1.6.0"

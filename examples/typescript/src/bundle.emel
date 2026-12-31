@@ -1,0 +1,10 @@
+# TypeScript to one file of JS: `tsc` looks at the types and compiles, and rolldown bundles.
+
+import Cidery.Core.Local.{Local}
+import Cidery.Core.Report.{show_path}
+import CideryJs.Bundler.{rolldown}
+import CideryTypescript.{entry, ts_project, tsc}
+
+fn main() {
+  with Local() { ts_project("app") |> tsc |> entry("main.js") |> rolldown |> show_path }
+}

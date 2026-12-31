@@ -1,0 +1,9 @@
+# Written by `emela pome`. Do not edit.
+version = 1
+
+[[pome]]
+path = "github.com/emela-lang/blush"
+version = "v0.1.0"
+commit = "fc1191430a08539e1fb400fbd4ea7ec4c5816555"
+hash = "h1:bgVhG3Z1uJVvAtsfYSfe2tPxxrjdcY03Z6Vtn6sEYSU="
+manifest = "h1:Z7uvUf+7nycO3HvlyWsIPeWsqPM10a7CsDLdX8jiT58="
